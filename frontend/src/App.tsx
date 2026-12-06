@@ -5,11 +5,12 @@ import { isAddress, type Address } from 'viem';
 import { Check, Copy, ExternalLink, LogOut, Pencil, X } from 'lucide-react';
 import { QrisCashierTab } from './components/QrisCashierTab';
 import { VaultDashboardTab } from './components/VaultDashboardTab';
+import { WorkingCapitalTab } from './components/WorkingCapitalTab';
 import { ENV, getBaseScanAddressUrl, isConfiguredAddress } from './config/wagmi';
 import type { RelayerHealthResponse, SplitTransactionItem } from './types/kora';
 import { shortenAddress } from './utils/format';
 
-type ActiveTab = 'cashier' | 'vault';
+type ActiveTab = 'cashier' | 'vault' | 'credit';
 
 export default function App() {
   const { address: connectedAddress, isConnected, chainId } = useAccount();
@@ -27,12 +28,10 @@ export default function App() {
   const [sessionTransactions, setSessionTransactions] = useState<SplitTransactionItem[]>([]);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
-  // Prioritas alamat merchant aktif: Input/Demo Merchant dari Relayer -> Dompet terhubung -> Env Demo
   const activeMerchantAddress: Address = isAddress(customMerchantInput)
     ? customMerchantInput
     : connectedAddress ?? ENV.demoMerchantAddress;
 
-  // Muat status kesehatan Relayer & alamat Demo Merchant otomatis saat startup
   useEffect(() => {
     async function loadRelayerInfo() {
       try {
@@ -51,7 +50,6 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Muat log riwayat simulasi dari Relayer API untuk merchant aktif
   useEffect(() => {
     if (!isConfiguredAddress(activeMerchantAddress)) return;
     async function loadHistory() {
@@ -104,13 +102,13 @@ export default function App() {
               <span className="font-mono text-sm font-semibold tracking-wider text-[#FAFAFA]">
                 KORA
               </span>
-              <span className="hidden rounded border border-white/[0.08] bg-[#111113] px-1.5 py-0.5 font-mono text-[10px] tracking-wider text-[#71717A] sm:inline-block">
+              <span className="hidden rounded border border-white/[0.08] bg-[#111113] px-1.5 py-0.5 font-mono text-[10px] tracking-wider text-[#71717A] xl:inline-block">
                 BASE SEPOLIA · 84532
               </span>
             </div>
           </div>
 
-          {/* Center: Clean Segmented Control Tabs (Desktop) */}
+          {/* Center: Clean 3-Segment Control Tabs (Desktop) */}
           <nav
             aria-label="Navigasi Utama"
             className="hidden items-center rounded-lg border border-white/[0.08] bg-[#111113] p-0.5 md:flex"
@@ -118,7 +116,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('cashier')}
-              className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 activeTab === 'cashier'
                   ? 'bg-[#FAFAFA] text-[#09090B]'
                   : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
@@ -129,7 +127,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('vault')}
-              className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 activeTab === 'vault'
                   ? 'bg-[#FAFAFA] text-[#09090B]'
                   : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
@@ -137,11 +135,21 @@ export default function App() {
             >
               Brankas Treasury
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('credit')}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                activeTab === 'credit'
+                  ? 'bg-[#FAFAFA] text-[#09090B]'
+                  : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
+              }`}
+            >
+              Modal Kerja &amp; Otomasi
+            </button>
           </nav>
 
           {/* Right: Live Relayer Pulse, Compact Merchant EOA Selector, Wallet */}
           <div className="flex items-center gap-2">
-            {/* Live Pulse Relayer Telemetry */}
             <div
               title={
                 relayerOnline && relayerHealth
@@ -167,7 +175,6 @@ export default function App() {
               </span>
             </div>
 
-            {/* Compact Monospace Merchant EOA Pill + One-Click Copy + Inline Edit */}
             <div className="flex items-center rounded-md border border-white/[0.08] bg-[#111113] text-[11px]">
               <span className="hidden border-r border-white/[0.06] px-2 py-1.5 font-mono text-[10px] uppercase tracking-wider text-[#71717A] sm:inline-block">
                 EOA
@@ -277,12 +284,12 @@ export default function App() {
       )}
 
       <main className="mx-auto max-w-6xl px-4 pb-16 pt-6 sm:px-6">
-        {/* Mobile Segmented Control Tabs */}
-        <div className="mb-5 grid grid-cols-2 rounded-lg border border-white/[0.08] bg-[#111113] p-1 md:hidden">
+        {/* Mobile 3-Segment Control Tabs */}
+        <div className="mb-5 grid grid-cols-3 rounded-lg border border-white/[0.08] bg-[#111113] p-1 md:hidden">
           <button
             type="button"
             onClick={() => setActiveTab('cashier')}
-            className={`rounded-md py-2 text-xs font-medium transition-colors ${
+            className={`rounded-md py-2 text-[11px] font-medium transition-colors ${
               activeTab === 'cashier' ? 'bg-[#FAFAFA] text-[#09090B]' : 'text-[#A1A1AA]'
             }`}
           >
@@ -291,26 +298,46 @@ export default function App() {
           <button
             type="button"
             onClick={() => setActiveTab('vault')}
-            className={`rounded-md py-2 text-xs font-medium transition-colors ${
+            className={`rounded-md py-2 text-[11px] font-medium transition-colors ${
               activeTab === 'vault' ? 'bg-[#FAFAFA] text-[#09090B]' : 'text-[#A1A1AA]'
             }`}
           >
-            Brankas Treasury
+            Brankas
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('credit')}
+            className={`rounded-md py-2 text-[11px] font-medium transition-colors ${
+              activeTab === 'credit' ? 'bg-[#FAFAFA] text-[#09090B]' : 'text-[#A1A1AA]'
+            }`}
+          >
+            Modal Kerja
           </button>
         </div>
 
         {/* Active View */}
-        {activeTab === 'cashier' ? (
+        {activeTab === 'cashier' && (
           <QrisCashierTab
             merchantAddress={activeMerchantAddress}
             onPaymentSuccess={handlePaymentSuccess}
             onSwitchToVault={() => setActiveTab('vault')}
           />
-        ) : (
+        )}
+
+        {activeTab === 'vault' && (
           <VaultDashboardTab
             merchantAddress={activeMerchantAddress}
             sessionTransactions={sessionTransactions}
             refreshTrigger={refreshTrigger}
+          />
+        )}
+
+        {activeTab === 'credit' && (
+          <WorkingCapitalTab
+            merchantAddress={activeMerchantAddress}
+            relayerCreditLineAddress={relayerHealth?.contracts?.merchantCreditLine ?? null}
+            refreshTrigger={refreshTrigger}
+            onActionSuccess={() => setRefreshTrigger((n) => n + 1)}
           />
         )}
       </main>

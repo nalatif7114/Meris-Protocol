@@ -1,10 +1,18 @@
 import 'dotenv/config';
-import { isAddress, type Address, type Hex } from 'viem';
+import { isAddress, zeroAddress, type Address, type Hex } from 'viem';
 
 function requireAddress(envName: string): Address {
   const value = process.env[envName];
   if (!value || !isAddress(value)) {
     throw new Error(`[Config] Invalid or missing address in env: ${envName}`);
+  }
+  return value;
+}
+
+function optionalAddress(envName: string): Address | undefined {
+  const value = process.env[envName];
+  if (!value || !isAddress(value) || value.toLowerCase() === zeroAddress) {
+    return undefined;
   }
   return value;
 }
@@ -37,6 +45,7 @@ export const config = {
     taxEscrowVault: requireAddress('TAX_ESCROW_VAULT_ADDRESS'),
     idrxSavingsVault: requireAddress('IDRX_SAVINGS_VAULT_ADDRESS'),
     merchantAccount7702: requireAddress('MERCHANT_ACCOUNT_7702_ADDRESS'),
+    merchantCreditLine: optionalAddress('MERCHANT_CREDIT_LINE_ADDRESS'),
   },
   explorerBaseUrl: 'https://sepolia.basescan.org',
 } as const;

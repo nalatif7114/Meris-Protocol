@@ -19,21 +19,27 @@ import {
   ERC20_PERMIT_TYPES,
   IDRX_SAVINGS_VAULT_ABI,
   MERCHANT_ACCOUNT_7702_ABI,
+  MERCHANT_CREDIT_LINE_ABI,
   MOCK_IDRX_ABI,
   SESSION_AUTHORIZATION_TYPES,
+  SWEEP_CONFIGURATION_TYPES,
 } from './abis.js';
 import { config } from './config.js';
 
 export interface SplitBreakdown {
   grossIDR: string;
+  repaidAmountIDR: string;
   taxPPhIDR: string;
   operationalIDR: string;
   savingsYieldIDR: string;
+  baseSavingsIDR: string;
+  sweptToVaultIDR: string;
   vaultSharesMinted: string;
   bps: {
     tax: 50;
     operational: 2000;
     savings: 7950;
+    autoRepay: 1500;
   };
 }
 
@@ -79,6 +85,30 @@ export interface OperationalWithdrawalResult {
   timestamp: string;
 }
 
+export interface SweepConfigResult {
+  txHash: Hex;
+  merchantAddress: Address;
+  opexCapIDR: string;
+  autoSweepEnabled: boolean;
+  gasSponsoredBy: Address;
+  explorerUrl: string;
+  timestamp: string;
+}
+
+export interface CreditDrawResult {
+  txHash: Hex;
+  creditLineAddress: Address;
+  merchantAddress: Address;
+  principalDrawnIDR: string;
+  activeDebtAfterIDR: string;
+  maxCreditLimitIDR: string;
+  creditScore: number;
+  liquidBalanceAfterIDR: string;
+  gasSponsoredBy: Address;
+  explorerUrl: string;
+  timestamp: string;
+}
+
 const BPS_DENOMINATOR = 10_000n;
 const TAX_BPS = 50n;
 const SAVINGS_BPS = 7_950n;
@@ -99,10 +129,7 @@ export const relayerWalletClient = createWalletClient({
   transport: http(config.rpcUrl),
 });
 
-// In-memory store untuk log demo cepat (didukung juga oleh pembacaan event on-chain di frontend)
 const simulationHistory: QrisSimulationRecord[] = [];
-
-// Mutex sederhana agar nonce transaksi Relayer tidak bertabrakan saat klik cepat berturut-turut
 let relayerQueue: Promise<unknown> = Promise.resolve();
 
 function enqueueRelayerJob<T>(job: () => Promise<T>): Promise<T> {
@@ -115,6 +142,30 @@ function getExpected7702Designator(implementation: Address): string {
   return `0xef0100${implementation.slice(2).toLowerCase()}`;
 }
 
+/**
+ * Menemukan alamat `MerchantCreditLine` aktif baik dari `.env` maupun dari fungsi `activeCreditLine()`
+ * pada kontrak `MerchantAccount7702` Stage 5.
+ */
+export async function resolveCreditLineAddress(): Promise<{
+  creditLineAddress: Address | null;
+  supportsStage5: boolean;
+}> {
+  if (config.contracts.merchantCreditLine) {
+    return { creditLineAddress: config.contracts.merchantCreditLine, supportsStage5: true };
+  }
+  try {
+    const onChainCreditLine = await publicClient.readContract({
+      address: config.contracts.merchantAccount7702,
+      abi: MERCHANT_ACCOUNT_7702_ABI,
+      functionName: 'activeCreditLine',
+    });
+    const addr = onChainCreditLine.toLowerCase() === zeroAddress ? null : onChainCreditLine;
+    return { creditLineAddress: addr, supportsStage5: true };
+  } catch {
+    return { creditLineAddress: null, supportsStage5: false };
+  }
+}
+
 export function getRecentSimulations(merchantAddress?: Address): QrisSimulationRecord[] {
   if (!merchantAddress) return simulationHistory.slice(0, 50);
   const target = merchantAddress.toLowerCase();
@@ -122,15 +173,8 @@ export function getRecentSimulations(merchantAddress?: Address): QrisSimulationR
 }
 
 /**
- * Menjalankan alur end-to-end gasless QRIS -> MockIDRX -> EIP-7702 AutoSplit:
- * 1. Mencetak `MockIDRX` ke EOA merchant (simulasi settlement acquirer QRIS).
- * 2. Mengirim transaksi dari akun Relayer (sponsor gas):
- *    - Jika EOA merchant belum terdelegasi / belum mengotorisasi Session Key Relayer dan cocok dengan
- *      `DEMO_MERCHANT_PRIVATE_KEY`, Relayer menandatangani delegasi EIP-7702 (`signAuthorization`)
- *      dan mengeksekusi `initializeAndAutoSplitWithSig` dalam 1 transaksi `type: 'eip7702'`.
- *    - Jika EOA merchant sudah terdelegasi & terinisialisasi, Relayer langsung mengeksekusi
- *      `executeAutoSplit(amountWei)` (tetap memakai `type: 'eip7702'` + `authorizationList` bila
- *      akun demo tersedia, atau eksekusi Session Key langsung bila dompet eksternal).
+ * Menjalankan alur end-to-end QRIS -> MockIDRX -> EIP-7702 Settlement (termasuk 15% Auto-Repay & OpEx Auto-Sweep).
+ * Kompatibel mundur dengan implementasi kontrak Stage 4 maupun Stage 5.
  */
 export async function simulateQrisPaymentAndAutoSplit(params: {
   merchantAddress: Address;
@@ -145,21 +189,19 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
       throw new Error('Nominal terlalu kecil; minimum 200 wei IDRX agar potongan PPh 0,5% >= 1 wei.');
     }
 
+    const { supportsStage5 } = await resolveCreditLineAddress();
+
     const qrisRefString = `KORA-QRIS-${Date.now()}-${merchantAddress.slice(2, 8).toUpperCase()}`;
     const qrisReferenceId = keccak256(toHex(qrisRefString));
 
-    // =========================================================================
-    // STEP 1: Simulasi Settlement QRIS -> Mint MockIDRX ke EOA Merchant
-    // =========================================================================
-    const mintData = encodeFunctionData({
-      abi: MOCK_IDRX_ABI,
-      functionName: 'simulateQRISSettlement',
-      args: [merchantAddress, amountWei, qrisReferenceId],
-    });
-
+    // 1. Mint MockIDRX ke EOA Merchant
     const mintTxHash = await relayerWalletClient.sendTransaction({
       to: config.contracts.mockIdrx,
-      data: mintData,
+      data: encodeFunctionData({
+        abi: MOCK_IDRX_ABI,
+        functionName: 'simulateQRISSettlement',
+        args: [merchantAddress, amountWei, qrisReferenceId],
+      }),
     });
 
     const mintReceipt = await publicClient.waitForTransactionReceipt({ hash: mintTxHash });
@@ -167,9 +209,7 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
       throw new Error(`Transaksi mint MockIDRX gagal (tx: ${mintTxHash})`);
     }
 
-    // =========================================================================
-    // STEP 2: Deteksi Status Delegasi EIP-7702 & Otorisasi Session Key Merchant
-    // =========================================================================
+    // 2. Cek Delegasi EIP-7702 & Otorisasi Session Key
     const currentCode = (await publicClient.getCode({ address: merchantAddress }))?.toLowerCase();
     const expectedCode = getExpected7702Designator(config.contracts.merchantAccount7702);
     const isDelegated = currentCode === expectedCode;
@@ -207,14 +247,11 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
       demoMerchantAccount !== undefined &&
       demoMerchantAccount.address.toLowerCase() === merchantAddress.toLowerCase();
 
-    // =========================================================================
-    // STEP 3: Eksekusi Auto-Split Tanpa Gas bagi Merchant via Relayer (EIP-7702)
-    // =========================================================================
+    // 3. Eksekusi EIP-7702 Settlement oleh Relayer
     let splitTxHash: Hex;
     let txType: 'eip7702' | 'eip1559';
 
     if (isDemoMerchant && demoMerchantAccount) {
-      // Gunakan native viem EIP-7702 `signAuthorization` + `sendTransaction({ type: 'eip7702', authorizationList })`
       const authorization = await relayerWalletClient.signAuthorization({
         account: demoMerchantAccount,
         contractAddress: config.contracts.merchantAccount7702,
@@ -223,8 +260,7 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
       let callData: Hex;
 
       if (!isDelegated || !isRelayerAuthorized) {
-        // Onboarding Gasless 1-Tx: Merchant menandatangani izin Session Key EIP-712 off-chain
-        const deadline = BigInt(Math.floor(Date.now() / 1000) + 600); // Berlaku 10 menit
+        const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
         const merchantSignature = await demoMerchantAccount.signTypedData({
           domain: {
             name: 'KoraMerchantAccount7702',
@@ -243,17 +279,29 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
           },
         });
 
-        callData = encodeFunctionData({
-          abi: MERCHANT_ACCOUNT_7702_ABI,
-          functionName: 'initializeAndAutoSplitWithSig',
-          args: [amountWei, relayerAccount.address, 0n, deadline, merchantSignature],
-        });
+        callData = supportsStage5
+          ? encodeFunctionData({
+              abi: MERCHANT_ACCOUNT_7702_ABI,
+              functionName: 'initializeAndSplitSettlementWithSig',
+              args: [amountWei, relayerAccount.address, 0n, deadline, merchantSignature],
+            })
+          : encodeFunctionData({
+              abi: MERCHANT_ACCOUNT_7702_ABI,
+              functionName: 'initializeAndAutoSplitWithSig',
+              args: [amountWei, relayerAccount.address, 0n, deadline, merchantSignature],
+            });
       } else {
-        callData = encodeFunctionData({
-          abi: MERCHANT_ACCOUNT_7702_ABI,
-          functionName: 'executeAutoSplit',
-          args: [amountWei],
-        });
+        callData = supportsStage5
+          ? encodeFunctionData({
+              abi: MERCHANT_ACCOUNT_7702_ABI,
+              functionName: 'executeSplitSettlement',
+              args: [amountWei],
+            })
+          : encodeFunctionData({
+              abi: MERCHANT_ACCOUNT_7702_ABI,
+              functionName: 'executeAutoSplit',
+              args: [amountWei],
+            });
       }
 
       splitTxHash = await relayerWalletClient.sendTransaction({
@@ -264,20 +312,24 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
       });
       txType = 'eip7702';
     } else {
-      // Mode Non-Kustodial Eksternal: EOA Merchant harus sudah terdelegasi & menunjuk Relayer ini
       if (!isDelegated || !isRelayerAuthorized) {
         throw new Error(
           `Merchant EOA (${merchantAddress}) belum mendelegasikan EIP-7702 ke MerchantAccount7702 ` +
-            `atau belum mengotorisasi Relayer (${relayerAccount.address}). ` +
-            `Gunakan DEMO_MERCHANT_PRIVATE_KEY di .env atau lakukan delegasi terlebih dahulu.`
+            `atau belum mengotorisasi Relayer (${relayerAccount.address}).`
         );
       }
 
-      const callData = encodeFunctionData({
-        abi: MERCHANT_ACCOUNT_7702_ABI,
-        functionName: 'executeAutoSplit',
-        args: [amountWei],
-      });
+      const callData = supportsStage5
+        ? encodeFunctionData({
+            abi: MERCHANT_ACCOUNT_7702_ABI,
+            functionName: 'executeSplitSettlement',
+            args: [amountWei],
+          })
+        : encodeFunctionData({
+            abi: MERCHANT_ACCOUNT_7702_ABI,
+            functionName: 'executeAutoSplit',
+            args: [amountWei],
+          });
 
       splitTxHash = await relayerWalletClient.sendTransaction({
         to: merchantAddress,
@@ -288,15 +340,15 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
 
     const splitReceipt = await publicClient.waitForTransactionReceipt({ hash: splitTxHash });
     if (splitReceipt.status !== 'success') {
-      throw new Error(`Transaksi executeAutoSplit gagal on-chain (tx: ${splitTxHash})`);
+      throw new Error(`Transaksi settlement gagal on-chain (tx: ${splitTxHash})`);
     }
 
-    // =========================================================================
-    // STEP 4: Dekode Event On-Chain `AutoSplitExecuted` untuk Laporan Akurat
-    // =========================================================================
+    // 4. Dekode Event SplitSettlementExecuted (Stage 5) atau AutoSplitExecuted (Stage 1-4)
+    let repaidWei = 0n;
     let taxWei = (amountWei * TAX_BPS) / BPS_DENOMINATOR;
-    let savingsWei = (amountWei * SAVINGS_BPS) / BPS_DENOMINATOR;
-    let operationalWei = amountWei - taxWei - savingsWei;
+    let baseSavingsWei = (amountWei * SAVINGS_BPS) / BPS_DENOMINATOR;
+    let sweptWei = 0n;
+    let operationalWei = amountWei - taxWei - baseSavingsWei;
     let vaultSharesMinted = 0n;
 
     for (const log of splitReceipt.logs) {
@@ -307,17 +359,27 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
           data: log.data,
           topics: log.topics,
         });
-        if (decoded.eventName === 'AutoSplitExecuted') {
+        if (decoded.eventName === 'SplitSettlementExecuted') {
+          repaidWei = decoded.args.repaidAmount;
           taxWei = decoded.args.taxAmount;
-          savingsWei = decoded.args.savingsAmount;
+          baseSavingsWei = decoded.args.baseSavingsAmount;
+          sweptWei = decoded.args.sweptToVaultAmount;
           operationalWei = decoded.args.operationalRetained;
           vaultSharesMinted = decoded.args.vaultSharesMinted;
           break;
         }
+        if (decoded.eventName === 'AutoSplitExecuted') {
+          taxWei = decoded.args.taxAmount;
+          baseSavingsWei = decoded.args.savingsAmount;
+          operationalWei = decoded.args.operationalRetained;
+          vaultSharesMinted = decoded.args.vaultSharesMinted;
+        }
       } catch {
-        // Lewati log dari kontrak lain (Transfer, TaxAccrued, Deposit, dll.)
+        // Lewati log event dari kontrak lain
       }
     }
+
+    const totalSavingsWei = baseSavingsWei + sweptWei;
 
     const record: QrisSimulationRecord = {
       id: qrisRefString,
@@ -333,14 +395,18 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
       },
       breakdown: {
         grossIDR: formatUnits(amountWei, 18),
+        repaidAmountIDR: formatUnits(repaidWei, 18),
         taxPPhIDR: formatUnits(taxWei, 18),
         operationalIDR: formatUnits(operationalWei, 18),
-        savingsYieldIDR: formatUnits(savingsWei, 18),
-        vaultSharesMinted: formatUnits(vaultSharesMinted, 21), // 18 decimals + 3 _decimalsOffset
+        savingsYieldIDR: formatUnits(totalSavingsWei, 18),
+        baseSavingsIDR: formatUnits(baseSavingsWei, 18),
+        sweptToVaultIDR: formatUnits(sweptWei, 18),
+        vaultSharesMinted: formatUnits(vaultSharesMinted, 21),
         bps: {
           tax: 50,
           operational: 2000,
           savings: 7950,
+          autoRepay: 1500,
         },
       },
       timestamp: new Date().toISOString(),
@@ -352,12 +418,202 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
 }
 
 /**
- * Menyimulasikan distribusi imbal hasil (yield) harian ke `IDRXSavingsVault` (ERC-4626):
- * - Jika Relayer memegang `STRATEGIST_ROLE`, Relayer mencetak MockIDRX -> approve -> memanggil
- *   `IDRXSavingsVault.distributeYield(amount)` (resmi mencatat `totalYieldDistributed` & event `YieldDistributed`).
- * - Jika Relayer bukan pemilik `STRATEGIST_ROLE`, Relayer mencetak MockIDRX langsung ke alamat
- *   `IDRXSavingsVault` sehingga `totalAssets()` dan nilai tukar `convertToAssets` per share `sIDRX`
- *   tetap langsung meningkat secara on-chain di Base Sepolia.
+ * STAGE 5: Mengatur aturan `opexCapIDR` dan `autoSweepEnabled` secara gasless via tanda tangan EIP-712 pemilik EOA.
+ */
+export async function configureMerchantSweepGasless(params: {
+  merchantAddress: Address;
+  opexCapIDR: number | string;
+  autoSweepEnabled: boolean;
+}): Promise<SweepConfigResult> {
+  return enqueueRelayerJob(async () => {
+    const { merchantAddress, opexCapIDR, autoSweepEnabled } = params;
+    const { supportsStage5 } = await resolveCreditLineAddress();
+    if (!supportsStage5) {
+      throw new Error(
+        'Kontrak MerchantAccount7702 aktif belum diperbarui ke Stage 5. Jalankan script/DeployStage5.s.sol terlebih dahulu.'
+      );
+    }
+
+    const opexCapWei = parseUnits(String(opexCapIDR).trim(), 18);
+
+    const isDemoMerchant =
+      demoMerchantAccount !== undefined &&
+      demoMerchantAccount.address.toLowerCase() === merchantAddress.toLowerCase();
+
+    if (!isDemoMerchant || !demoMerchantAccount) {
+      throw new Error(
+        `Konfigurasi gasless memerlukan tanda tangan EIP-712 dari pemilik EOA (${merchantAddress}). Pastikan DEMO_MERCHANT_PRIVATE_KEY sesuai.`
+      );
+    }
+
+    const currentCode = (await publicClient.getCode({ address: merchantAddress }))?.toLowerCase();
+    const isDelegated = currentCode === getExpected7702Designator(config.contracts.merchantAccount7702);
+
+    let sigNonce = 0n;
+    if (isDelegated) {
+      try {
+        const [, , , nonce] = await publicClient.readContract({
+          address: merchantAddress,
+          abi: MERCHANT_ACCOUNT_7702_ABI,
+          functionName: 'getAccountingStats',
+        });
+        sigNonce = nonce;
+      } catch {
+        sigNonce = 0n;
+      }
+    }
+
+    const authorization = await relayerWalletClient.signAuthorization({
+      account: demoMerchantAccount,
+      contractAddress: config.contracts.merchantAccount7702,
+    });
+
+    const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
+    const merchantSignature = await demoMerchantAccount.signTypedData({
+      domain: {
+        name: 'KoraMerchantAccount7702',
+        version: '1',
+        chainId: baseSepolia.id,
+        verifyingContract: merchantAddress,
+      },
+      types: SWEEP_CONFIGURATION_TYPES,
+      primaryType: 'SweepConfiguration',
+      message: {
+        merchantEOA: merchantAddress,
+        opexCapIDR: opexCapWei,
+        autoSweepEnabled,
+        nonce: sigNonce,
+        deadline,
+      },
+    });
+
+    const txHash = await relayerWalletClient.sendTransaction({
+      type: 'eip7702',
+      to: merchantAddress,
+      data: encodeFunctionData({
+        abi: MERCHANT_ACCOUNT_7702_ABI,
+        functionName: 'configureSweepWithSig',
+        args: [opexCapWei, autoSweepEnabled, deadline, merchantSignature],
+      }),
+      authorizationList: [authorization],
+    });
+
+    const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+    if (receipt.status !== 'success') {
+      throw new Error(`Transaksi configureSweepWithSig gagal on-chain (tx: ${txHash})`);
+    }
+
+    return {
+      txHash,
+      merchantAddress,
+      opexCapIDR: formatUnits(opexCapWei, 18),
+      autoSweepEnabled,
+      gasSponsoredBy: relayerAccount.address,
+      explorerUrl: `${config.explorerBaseUrl}/tx/${txHash}`,
+      timestamp: new Date().toISOString(),
+    };
+  });
+}
+
+/**
+ * STAGE 5: Mencairkan fasilitas pinjaman modal kerja `MerchantCreditLine` secara gasless untuk merchant
+ * yang memenuhi syarat skor kredit on-chain (`getCreditProfile`).
+ */
+export async function drawMerchantWorkingCapitalGasless(params: {
+  merchantAddress: Address;
+  amountIDR: number | string;
+}): Promise<CreditDrawResult> {
+  return enqueueRelayerJob(async () => {
+    const { merchantAddress, amountIDR } = params;
+    const amountWei = parseUnits(String(amountIDR).trim(), 18);
+    if (amountWei <= 0n) {
+      throw new Error('Nominal pencairan modal kerja harus lebih besar dari Rp 0.');
+    }
+
+    const { creditLineAddress } = await resolveCreditLineAddress();
+    if (!creditLineAddress) {
+      throw new Error(
+        'Kontrak MerchantCreditLine belum dikonfigurasi. Jalankan script/DeployStage5.s.sol lalu perbarui alamat di .env.'
+      );
+    }
+
+    const [profile, currentDebt] = await Promise.all([
+      publicClient.readContract({
+        address: config.contracts.merchantAccount7702,
+        abi: MERCHANT_ACCOUNT_7702_ABI,
+        functionName: 'getCreditProfile',
+        args: [merchantAddress],
+      }),
+      publicClient.readContract({
+        address: creditLineAddress,
+        abi: MERCHANT_CREDIT_LINE_ABI,
+        functionName: 'activeDebtIDR',
+        args: [merchantAddress],
+      }),
+    ]);
+
+    if (!profile.eligible || profile.maxCreditLimitIDR === 0n) {
+      throw new Error(
+        `Skor kredit merchant saat ini (${profile.creditScore}/1000) belum memenuhi ambang kelayakan (min 400). ` +
+          `Jalankan minimal 1 transaksi QRIS untuk membangun histori arus kas on-chain.`
+      );
+    }
+
+    if (currentDebt + amountWei > profile.maxCreditLimitIDR) {
+      const available =
+        profile.maxCreditLimitIDR > currentDebt ? profile.maxCreditLimitIDR - currentDebt : 0n;
+      throw new Error(
+        `Nominal melebihi sisa plafon kredit tersedia (Tersedia: Rp ${formatUnits(available, 18)}, Diminta: Rp ${formatUnits(amountWei, 18)}).`
+      );
+    }
+
+    const txHash = await relayerWalletClient.sendTransaction({
+      to: creditLineAddress,
+      data: encodeFunctionData({
+        abi: MERCHANT_CREDIT_LINE_ABI,
+        functionName: 'drawCredit',
+        args: [merchantAddress, amountWei],
+      }),
+    });
+
+    const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+    if (receipt.status !== 'success') {
+      throw new Error(`Transaksi drawCredit gagal on-chain (tx: ${txHash})`);
+    }
+
+    const [activeDebtAfter, liquidAfter] = await Promise.all([
+      publicClient.readContract({
+        address: creditLineAddress,
+        abi: MERCHANT_CREDIT_LINE_ABI,
+        functionName: 'activeDebtIDR',
+        args: [merchantAddress],
+      }),
+      publicClient.readContract({
+        address: config.contracts.mockIdrx,
+        abi: MOCK_IDRX_ABI,
+        functionName: 'balanceOf',
+        args: [merchantAddress],
+      }),
+    ]);
+
+    return {
+      txHash,
+      creditLineAddress,
+      merchantAddress,
+      principalDrawnIDR: formatUnits(amountWei, 18),
+      activeDebtAfterIDR: formatUnits(activeDebtAfter, 18),
+      maxCreditLimitIDR: formatUnits(profile.maxCreditLimitIDR, 18),
+      creditScore: Number(profile.creditScore),
+      liquidBalanceAfterIDR: formatUnits(liquidAfter, 18),
+      gasSponsoredBy: relayerAccount.address,
+      explorerUrl: `${config.explorerBaseUrl}/tx/${txHash}`,
+      timestamp: new Date().toISOString(),
+    };
+  });
+}
+
+/**
+ * Menyimulasikan distribusi imbal hasil (yield) harian ke `IDRXSavingsVault` (ERC-4626).
  */
 export async function simulateVaultYieldDistribution(params: {
   yieldAmountIDR: number | string;
@@ -403,7 +659,6 @@ export async function simulateVaultYieldDistribution(params: {
     let method: 'distributeYield' | 'directMintDonation';
 
     if (isStrategist) {
-      // 1. Cetak MockIDRX yield ke akun Strategist/Relayer
       const mintHash = await relayerWalletClient.sendTransaction({
         to: config.contracts.mockIdrx,
         data: encodeFunctionData({
@@ -417,7 +672,6 @@ export async function simulateVaultYieldDistribution(params: {
         throw new Error(`Gagal mencetak MockIDRX yield untuk strategist (tx: ${mintHash})`);
       }
 
-      // 2. Approve IDRXSavingsVault untuk menarik yield
       const approveHash = await relayerWalletClient.sendTransaction({
         to: config.contracts.mockIdrx,
         data: encodeFunctionData({
@@ -431,7 +685,6 @@ export async function simulateVaultYieldDistribution(params: {
         throw new Error(`Gagal approve MockIDRX ke IDRXSavingsVault (tx: ${approveHash})`);
       }
 
-      // 3. Panggil fungsi resmi distributeYield(uint256 amount)
       txHash = await relayerWalletClient.sendTransaction({
         to: config.contracts.idrxSavingsVault,
         data: encodeFunctionData({
@@ -446,7 +699,6 @@ export async function simulateVaultYieldDistribution(params: {
       }
       method = 'distributeYield';
     } else {
-      // Fallback langsung: mint MockIDRX ke kontrak IDRXSavingsVault agar totalAssets() & convertToAssets() naik
       txHash = await relayerWalletClient.sendTransaction({
         to: config.contracts.mockIdrx,
         data: encodeFunctionData({
@@ -490,10 +742,7 @@ export async function simulateVaultYieldDistribution(params: {
 }
 
 /**
- * Mengirimkan dana operasional cair (porsi 20% di EOA merchant) tanpa gas bagi merchant:
- * - Mempertahankan invarian keamanan `MerchantAccount7702.withdrawOperational` yang hanya mengizinkan `onlyOwner`.
- * - Untuk Demo Merchant EOA (0 ETH), merchant menandatangani EIP-2612 `Permit` pada `MockIDRX` secara off-chain
- *   untuk nominal persis `amountIDR`, lalu Relayer membayar gas `permit` + `transferFrom` ke `toAddress`.
+ * Mengirimkan dana operasional cair (porsi 20% di EOA merchant) tanpa gas bagi merchant via EIP-2612 Permit.
  */
 export async function withdrawOperationalGasless(params: {
   merchantAddress: Address;
@@ -533,7 +782,6 @@ export async function withdrawOperationalGasless(params: {
     let executionMode: OperationalWithdrawalResult['executionMode'];
 
     if (isDemoMerchant && demoMerchantAccount) {
-      // Merchant menandatangani EIP-2612 Permit off-chain -> Relayer mensponsori gas permit + transferFrom
       const [tokenName, permitNonce] = await Promise.all([
         publicClient.readContract({
           address: config.contracts.mockIdrx,
@@ -597,7 +845,6 @@ export async function withdrawOperationalGasless(params: {
       }
       executionMode = 'eip2612-gasless-permit';
     } else if (merchantAddress.toLowerCase() === relayerAccount.address.toLowerCase()) {
-      // Jika EOA merchant identik dengan relayer (owner), panggil withdrawOperational langsung
       txHash = await relayerWalletClient.sendTransaction({
         to: merchantAddress,
         data: encodeFunctionData({
@@ -612,7 +859,6 @@ export async function withdrawOperationalGasless(params: {
       }
       executionMode = 'owner-withdraw-operational';
     } else {
-      // Cek apakah dompet eksternal sudah memberikan allowance ke Relayer
       const allowance = await publicClient.readContract({
         address: config.contracts.mockIdrx,
         abi: MOCK_IDRX_ABI,
@@ -622,7 +868,7 @@ export async function withdrawOperationalGasless(params: {
 
       if (allowance < amountWei) {
         throw new Error(
-          `MerchantAccount7702.withdrawOperational dilindungi guard onlyOwner (Relayer dilarang menarik dana operasional tanpa tanda tangan pemilik). ` +
+          `MerchantAccount7702.withdrawOperational dilindungi guard onlyOwner. ` +
             `Gunakan Demo Merchant EOA (gasless EIP-2612 Permit) atau berikan allowance MockIDRX ke Relayer (${relayerAccount.address}).`
         );
       }

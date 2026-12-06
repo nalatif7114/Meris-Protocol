@@ -62,7 +62,7 @@ export function QrisCashierTab({
     setStatusMessage('1/2 Mencetak MockIDRX & mengirim transaksi EIP-7702 Gasless via Relayer...');
 
     try {
-      const response = await fetch(`${ENV.relayerApiUrl}/api/qris/simulate-payment`, {
+      const response = await fetch(`${ENV.relayerApiUrl}/api/qris/settle`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -287,7 +287,7 @@ export function QrisCashierTab({
               </div>
               <div className="rounded-lg border border-white/[0.06] bg-[#09090B] p-3">
                 <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-                  Tabungan sIDRX (79.5%)
+                  Tabungan sIDRX (Total)
                 </div>
                 <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-[#10B981]">
                   {formatIDR(lastResult.breakdown.savingsYieldIDR)}
@@ -302,6 +302,33 @@ export function QrisCashierTab({
                 </div>
               </div>
             </div>
+
+            {/* Stage 5 Breakdown: 15% Auto-Repay & OpEx Cap Auto-Sweep (if triggered) */}
+            {(Number(lastResult.breakdown.repaidAmountIDR ?? 0) > 0 ||
+              Number(lastResult.breakdown.sweptToVaultIDR ?? 0) > 0) && (
+              <div className="mt-3 divide-y divide-white/[0.06] rounded-lg border border-white/[0.08] bg-[#09090B] px-3.5 py-2 text-xs">
+                {Number(lastResult.breakdown.repaidAmountIDR ?? 0) > 0 && (
+                  <div className="flex items-center justify-between py-1.5">
+                    <span className="font-mono text-[11px] text-[#A1A1AA]">
+                      15% Auto-Repay Cicilan Modal Kerja
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-[#F59E0B]">
+                      -{formatIDR(lastResult.breakdown.repaidAmountIDR ?? '0')}
+                    </span>
+                  </div>
+                )}
+                {Number(lastResult.breakdown.sweptToVaultIDR ?? 0) > 0 && (
+                  <div className="flex items-center justify-between py-1.5">
+                    <span className="font-mono text-[11px] text-[#A1A1AA]">
+                      Auto-Sweep Kelebihan OpEx &rarr; `sIDRX` Vault
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-[#10B981]">
+                      +{formatIDR(lastResult.breakdown.sweptToVaultIDR ?? '0')}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
               <div className="flex flex-wrap items-center gap-4 font-mono">

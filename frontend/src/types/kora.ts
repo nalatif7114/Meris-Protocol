@@ -2,14 +2,18 @@ import type { Address, Hex } from 'viem';
 
 export interface SplitBreakdown {
   grossIDR: string;
+  repaidAmountIDR?: string;
   taxPPhIDR: string;
   operationalIDR: string;
   savingsYieldIDR: string;
+  baseSavingsIDR?: string;
+  sweptToVaultIDR?: string;
   vaultSharesMinted: string;
   bps: {
     tax: number;
     operational: number;
     savings: number;
+    autoRepay?: number;
   };
 }
 
@@ -43,6 +47,10 @@ export interface RelayerHealthResponse {
   relayerAddress: Address;
   relayerBalanceETH: string;
   demoMerchantAddress: Address | null;
+  supportsStage5?: boolean;
+  contracts?: {
+    merchantCreditLine?: Address | null;
+  };
 }
 
 export interface YieldSimulationData {
@@ -82,5 +90,43 @@ export interface WithdrawOperationalResponse {
   success: boolean;
   message?: string;
   data?: OperationalWithdrawalData;
+  error?: string;
+}
+
+export interface SweepConfigData {
+  txHash: Hex;
+  merchantAddress: Address;
+  opexCapIDR: string;
+  autoSweepEnabled: boolean;
+  gasSponsoredBy: Address;
+  explorerUrl: string;
+  timestamp: string;
+}
+
+export interface ConfigureSweepResponse {
+  success: boolean;
+  message?: string;
+  data?: SweepConfigData;
+  error?: string;
+}
+
+export interface CreditDrawData {
+  txHash: Hex;
+  creditLineAddress: Address;
+  merchantAddress: Address;
+  principalDrawnIDR: string;
+  activeDebtAfterIDR: string;
+  maxCreditLimitIDR: string;
+  creditScore: number;
+  liquidBalanceAfterIDR: string;
+  gasSponsoredBy: Address;
+  explorerUrl: string;
+  timestamp: string;
+}
+
+export interface DrawCreditResponse {
+  success: boolean;
+  message?: string;
+  data?: CreditDrawData;
   error?: string;
 }

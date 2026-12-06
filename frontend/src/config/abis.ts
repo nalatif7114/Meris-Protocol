@@ -166,6 +166,13 @@ export const AUTO_SPLIT_EXECUTED_EVENT = {
 export const MERCHANT_ACCOUNT_7702_ABI = [
   {
     type: 'function',
+    name: 'activeCreditLine',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'address' }],
+  },
+  {
+    type: 'function',
     name: 'getRelayerConfig',
     stateMutability: 'view',
     inputs: [],
@@ -187,5 +194,71 @@ export const MERCHANT_ACCOUNT_7702_ABI = [
       { name: 'nonce', type: 'uint256' },
     ],
   },
+  {
+    type: 'function',
+    name: 'getSweepConfig',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [
+      { name: 'opexCapIDR', type: 'uint256' },
+      { name: 'autoSweepEnabled', type: 'bool' },
+      { name: 'totalSweptToVaultIDR', type: 'uint256' },
+      { name: 'totalLoanRepaidIDR', type: 'uint256' },
+    ],
+  },
+  {
+    type: 'function',
+    name: 'getCreditProfile',
+    stateMutability: 'view',
+    inputs: [{ name: 'merchant', type: 'address' }],
+    outputs: [
+      {
+        name: 'profile',
+        type: 'tuple',
+        components: [
+          { name: 'totalVolumeIDR', type: 'uint256' },
+          { name: 'settlementCount', type: 'uint256' },
+          { name: 'totalTaxPaidIDR', type: 'uint256' },
+          { name: 'taxComplianceBps', type: 'uint256' },
+          { name: 'creditScore', type: 'uint16' },
+          { name: 'maxCreditLimitIDR', type: 'uint256' },
+          { name: 'eligible', type: 'bool' },
+        ],
+      },
+    ],
+  },
   AUTO_SPLIT_EXECUTED_EVENT,
+] as const;
+
+export const MERCHANT_CREDIT_LINE_ABI = [
+  {
+    type: 'function',
+    name: 'activeDebtIDR',
+    stateMutability: 'view',
+    inputs: [{ name: 'merchant', type: 'address' }],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    name: 'FLAT_FEE_BPS',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    name: 'getMerchantLoanSummary',
+    stateMutability: 'view',
+    inputs: [{ name: 'merchant', type: 'address' }],
+    outputs: [
+      { name: 'debtIDR', type: 'uint256' },
+      { name: 'creditLimitIDR', type: 'uint256' },
+      { name: 'availableBorrowIDR', type: 'uint256' },
+      { name: 'creditScore', type: 'uint16' },
+      { name: 'eligible', type: 'bool' },
+      { name: 'cycleOriginDebtIDR', type: 'uint256' },
+      { name: 'cycleRepaidIDR', type: 'uint256' },
+      { name: 'poolLiquidityIDR', type: 'uint256' },
+    ],
+  },
 ] as const;

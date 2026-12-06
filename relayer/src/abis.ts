@@ -140,6 +140,13 @@ export const IDRX_SAVINGS_VAULT_ABI = [
 export const MERCHANT_ACCOUNT_7702_ABI = [
   {
     type: 'function',
+    name: 'activeCreditLine',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'address' }],
+  },
+  {
+    type: 'function',
     name: 'executeAutoSplit',
     stateMutability: 'nonpayable',
     inputs: [{ name: 'amount', type: 'uint256' }],
@@ -148,6 +155,26 @@ export const MERCHANT_ACCOUNT_7702_ABI = [
       { name: 'savingsAmount', type: 'uint256' },
       { name: 'operationalAmount', type: 'uint256' },
       { name: 'sharesMinted', type: 'uint256' },
+    ],
+  },
+  {
+    type: 'function',
+    name: 'executeSplitSettlement',
+    stateMutability: 'nonpayable',
+    inputs: [{ name: 'amount', type: 'uint256' }],
+    outputs: [
+      {
+        name: 'outcome',
+        type: 'tuple',
+        components: [
+          { name: 'repaidAmount', type: 'uint256' },
+          { name: 'taxAmount', type: 'uint256' },
+          { name: 'savingsAmount', type: 'uint256' },
+          { name: 'sweptToVaultAmount', type: 'uint256' },
+          { name: 'operationalAmount', type: 'uint256' },
+          { name: 'sharesMinted', type: 'uint256' },
+        ],
+      },
     ],
   },
   {
@@ -166,6 +193,87 @@ export const MERCHANT_ACCOUNT_7702_ABI = [
       { name: 'savingsAmount', type: 'uint256' },
       { name: 'operationalAmount', type: 'uint256' },
       { name: 'sharesMinted', type: 'uint256' },
+    ],
+  },
+  {
+    type: 'function',
+    name: 'initializeAndSplitSettlementWithSig',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'amount', type: 'uint256' },
+      { name: 'relayer_', type: 'address' },
+      { name: 'expiry_', type: 'uint64' },
+      { name: 'deadline', type: 'uint256' },
+      { name: 'merchantSignature', type: 'bytes' },
+    ],
+    outputs: [
+      {
+        name: 'outcome',
+        type: 'tuple',
+        components: [
+          { name: 'repaidAmount', type: 'uint256' },
+          { name: 'taxAmount', type: 'uint256' },
+          { name: 'savingsAmount', type: 'uint256' },
+          { name: 'sweptToVaultAmount', type: 'uint256' },
+          { name: 'operationalAmount', type: 'uint256' },
+          { name: 'sharesMinted', type: 'uint256' },
+        ],
+      },
+    ],
+  },
+  {
+    type: 'function',
+    name: 'configureSweep',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'opexCapIDR_', type: 'uint256' },
+      { name: 'autoSweepEnabled_', type: 'bool' },
+    ],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    name: 'configureSweepWithSig',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'opexCapIDR_', type: 'uint256' },
+      { name: 'autoSweepEnabled_', type: 'bool' },
+      { name: 'deadline', type: 'uint256' },
+      { name: 'merchantSignature', type: 'bytes' },
+    ],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    name: 'getSweepConfig',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [
+      { name: 'opexCapIDR', type: 'uint256' },
+      { name: 'autoSweepEnabled', type: 'bool' },
+      { name: 'totalSweptToVaultIDR', type: 'uint256' },
+      { name: 'totalLoanRepaidIDR', type: 'uint256' },
+    ],
+  },
+  {
+    type: 'function',
+    name: 'getCreditProfile',
+    stateMutability: 'view',
+    inputs: [{ name: 'merchant', type: 'address' }],
+    outputs: [
+      {
+        name: 'profile',
+        type: 'tuple',
+        components: [
+          { name: 'totalVolumeIDR', type: 'uint256' },
+          { name: 'settlementCount', type: 'uint256' },
+          { name: 'totalTaxPaidIDR', type: 'uint256' },
+          { name: 'taxComplianceBps', type: 'uint256' },
+          { name: 'creditScore', type: 'uint16' },
+          { name: 'maxCreditLimitIDR', type: 'uint256' },
+          { name: 'eligible', type: 'bool' },
+        ],
+      },
     ],
   },
   {
@@ -222,6 +330,58 @@ export const MERCHANT_ACCOUNT_7702_ABI = [
       { name: 'vaultSharesMinted', type: 'uint256', indexed: false },
     ],
   },
+  {
+    type: 'event',
+    name: 'SplitSettlementExecuted',
+    anonymous: false,
+    inputs: [
+      { name: 'merchantEOA', type: 'address', indexed: true },
+      { name: 'executor', type: 'address', indexed: true },
+      { name: 'grossAmount', type: 'uint256', indexed: false },
+      { name: 'repaidAmount', type: 'uint256', indexed: false },
+      { name: 'taxAmount', type: 'uint256', indexed: false },
+      { name: 'baseSavingsAmount', type: 'uint256', indexed: false },
+      { name: 'sweptToVaultAmount', type: 'uint256', indexed: false },
+      { name: 'operationalRetained', type: 'uint256', indexed: false },
+      { name: 'vaultSharesMinted', type: 'uint256', indexed: false },
+    ],
+  },
+] as const;
+
+export const MERCHANT_CREDIT_LINE_ABI = [
+  {
+    type: 'function',
+    name: 'drawCredit',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'merchant', type: 'address' },
+      { name: 'amountIDR', type: 'uint256' },
+    ],
+    outputs: [{ name: 'newActiveDebt', type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    name: 'activeDebtIDR',
+    stateMutability: 'view',
+    inputs: [{ name: 'merchant', type: 'address' }],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    name: 'getMerchantLoanSummary',
+    stateMutability: 'view',
+    inputs: [{ name: 'merchant', type: 'address' }],
+    outputs: [
+      { name: 'debtIDR', type: 'uint256' },
+      { name: 'creditLimitIDR', type: 'uint256' },
+      { name: 'availableBorrowIDR', type: 'uint256' },
+      { name: 'creditScore', type: 'uint16' },
+      { name: 'eligible', type: 'bool' },
+      { name: 'cycleOriginDebtIDR', type: 'uint256' },
+      { name: 'cycleRepaidIDR', type: 'uint256' },
+      { name: 'poolLiquidityIDR', type: 'uint256' },
+    ],
+  },
 ] as const;
 
 export const SESSION_AUTHORIZATION_TYPES = {
@@ -229,6 +389,16 @@ export const SESSION_AUTHORIZATION_TYPES = {
     { name: 'merchantEOA', type: 'address' },
     { name: 'relayer', type: 'address' },
     { name: 'expiry', type: 'uint64' },
+    { name: 'nonce', type: 'uint256' },
+    { name: 'deadline', type: 'uint256' },
+  ],
+} as const;
+
+export const SWEEP_CONFIGURATION_TYPES = {
+  SweepConfiguration: [
+    { name: 'merchantEOA', type: 'address' },
+    { name: 'opexCapIDR', type: 'uint256' },
+    { name: 'autoSweepEnabled', type: 'bool' },
     { name: 'nonce', type: 'uint256' },
     { name: 'deadline', type: 'uint256' },
   ],

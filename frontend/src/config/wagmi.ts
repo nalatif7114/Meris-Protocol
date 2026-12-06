@@ -21,6 +21,7 @@ export const ENV = {
     taxEscrowVault: parseEnvAddress(import.meta.env.VITE_TAX_ESCROW_VAULT_ADDRESS as string | undefined),
     idrxSavingsVault: parseEnvAddress(import.meta.env.VITE_IDRX_SAVINGS_VAULT_ADDRESS as string | undefined),
     merchantAccount7702: parseEnvAddress(import.meta.env.VITE_MERCHANT_ACCOUNT_7702_ADDRESS as string | undefined),
+    merchantCreditLine: parseEnvAddress(import.meta.env.VITE_MERCHANT_CREDIT_LINE_ADDRESS as string | undefined),
   },
 } as const;
 
@@ -32,8 +33,8 @@ export const wagmiConfig = createConfig({
   },
 });
 
-export function isConfiguredAddress(address: Address): boolean {
-  return address.toLowerCase() !== ZERO_ADDRESS;
+export function isConfiguredAddress(address: Address | undefined | null): address is Address {
+  return Boolean(address && address.toLowerCase() !== ZERO_ADDRESS);
 }
 
 export function getBaseScanTxUrl(txHash: string): string {
