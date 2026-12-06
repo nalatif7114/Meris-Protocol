@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertTriangle,
@@ -14,6 +14,7 @@ import { buildDynamicQrisPayload, formatIDR, shortenAddress } from '../utils/for
 
 interface QrisCashierTabProps {
   merchantAddress: Address;
+  presetAmountIDR?: number | null;
   onPaymentSuccess: (record: SplitTransactionItem) => void;
   onSwitchToVault: () => void;
 }
@@ -22,10 +23,19 @@ const PRESET_AMOUNTS = [25_000, 50_000, 100_000, 150_000, 500_000];
 
 export function QrisCashierTab({
   merchantAddress,
+  presetAmountIDR,
   onPaymentSuccess,
   onSwitchToVault,
 }: QrisCashierTabProps) {
-  const [amountInput, setAmountInput] = useState<string>('150000');
+  const [amountInput, setAmountInput] = useState<string>(() =>
+    presetAmountIDR && presetAmountIDR > 0 ? String(Math.floor(presetAmountIDR)) : '150000'
+  );
+
+  useEffect(() => {
+    if (presetAmountIDR && presetAmountIDR > 0) {
+      setAmountInput(String(Math.floor(presetAmountIDR)));
+    }
+  }, [presetAmountIDR]);
   const [invoiceSeed, setInvoiceSeed] = useState<number>(() => Math.floor(100000 + Math.random() * 900000));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
