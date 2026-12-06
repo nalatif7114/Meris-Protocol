@@ -6,14 +6,18 @@ import {
   formatUnits,
   http,
   keccak256,
+  parseSignature,
   parseUnits,
   toHex,
+  zeroAddress,
   type Address,
   type Hex,
 } from 'viem';
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { baseSepolia } from 'viem/chains';
 import {
+  ERC20_PERMIT_TYPES,
+  IDRX_SAVINGS_VAULT_ABI,
   MERCHANT_ACCOUNT_7702_ABI,
   MOCK_IDRX_ABI,
   SESSION_AUTHORIZATION_TYPES,
@@ -46,6 +50,32 @@ export interface QrisSimulationRecord {
     splitTx: string;
   };
   breakdown: SplitBreakdown;
+  timestamp: string;
+}
+
+export interface YieldSimulationResult {
+  txHash: Hex;
+  method: 'distributeYield' | 'directMintDonation';
+  yieldAmountIDR: string;
+  totalAssetsBeforeIDR: string;
+  totalAssetsAfterIDR: string;
+  totalYieldDistributedIDR: string;
+  gasSponsoredBy: Address;
+  explorerUrl: string;
+  timestamp: string;
+}
+
+export interface OperationalWithdrawalResult {
+  txHash: Hex;
+  permitTxHash?: Hex;
+  merchantAddress: Address;
+  toAddress: Address;
+  amountIDR: string;
+  remainingOperationalIDR: string;
+  executionMode: 'eip2612-gasless-permit' | 'owner-withdraw-operational' | 'preapproved-transferFrom';
+  gasSponsoredBy: Address;
+  explorerUrl: string;
+  permitExplorerUrl?: string;
   timestamp: string;
 }
 
@@ -318,5 +348,319 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
 
     simulationHistory.unshift(record);
     return record;
+  });
+}
+
+/**
+ * Menyimulasikan distribusi imbal hasil (yield) harian ke `IDRXSavingsVault` (ERC-4626):
+ * - Jika Relayer memegang `STRATEGIST_ROLE`, Relayer mencetak MockIDRX -> approve -> memanggil
+ *   `IDRXSavingsVault.distributeYield(amount)` (resmi mencatat `totalYieldDistributed` & event `YieldDistributed`).
+ * - Jika Relayer bukan pemilik `STRATEGIST_ROLE`, Relayer mencetak MockIDRX langsung ke alamat
+ *   `IDRXSavingsVault` sehingga `totalAssets()` dan nilai tukar `convertToAssets` per share `sIDRX`
+ *   tetap langsung meningkat secara on-chain di Base Sepolia.
+ */
+export async function simulateVaultYieldDistribution(params: {
+  yieldAmountIDR: number | string;
+}): Promise<YieldSimulationResult> {
+  return enqueueRelayerJob(async () => {
+    const yieldAmountWei = parseUnits(String(params.yieldAmountIDR).trim(), 18);
+    if (yieldAmountWei <= 0n) {
+      throw new Error('Nominal yieldAmountIDR harus lebih besar dari 0.');
+    }
+
+    const [totalSupply, totalAssetsBefore, strategistRole] = await Promise.all([
+      publicClient.readContract({
+        address: config.contracts.idrxSavingsVault,
+        abi: IDRX_SAVINGS_VAULT_ABI,
+        functionName: 'totalSupply',
+      }),
+      publicClient.readContract({
+        address: config.contracts.idrxSavingsVault,
+        abi: IDRX_SAVINGS_VAULT_ABI,
+        functionName: 'totalAssets',
+      }),
+      publicClient.readContract({
+        address: config.contracts.idrxSavingsVault,
+        abi: IDRX_SAVINGS_VAULT_ABI,
+        functionName: 'STRATEGIST_ROLE',
+      }),
+    ]);
+
+    if (totalSupply === 0n) {
+      throw new Error(
+        'IDRXSavingsVault belum memiliki deposan aktif (totalSupply = 0). Jalankan minimal 1 simulasi pembayaran QRIS terlebih dahulu.'
+      );
+    }
+
+    const isStrategist = await publicClient.readContract({
+      address: config.contracts.idrxSavingsVault,
+      abi: IDRX_SAVINGS_VAULT_ABI,
+      functionName: 'hasRole',
+      args: [strategistRole, relayerAccount.address],
+    });
+
+    let txHash: Hex;
+    let method: 'distributeYield' | 'directMintDonation';
+
+    if (isStrategist) {
+      // 1. Cetak MockIDRX yield ke akun Strategist/Relayer
+      const mintHash = await relayerWalletClient.sendTransaction({
+        to: config.contracts.mockIdrx,
+        data: encodeFunctionData({
+          abi: MOCK_IDRX_ABI,
+          functionName: 'mint',
+          args: [relayerAccount.address, yieldAmountWei],
+        }),
+      });
+      const mintReceipt = await publicClient.waitForTransactionReceipt({ hash: mintHash });
+      if (mintReceipt.status !== 'success') {
+        throw new Error(`Gagal mencetak MockIDRX yield untuk strategist (tx: ${mintHash})`);
+      }
+
+      // 2. Approve IDRXSavingsVault untuk menarik yield
+      const approveHash = await relayerWalletClient.sendTransaction({
+        to: config.contracts.mockIdrx,
+        data: encodeFunctionData({
+          abi: MOCK_IDRX_ABI,
+          functionName: 'approve',
+          args: [config.contracts.idrxSavingsVault, yieldAmountWei],
+        }),
+      });
+      const approveReceipt = await publicClient.waitForTransactionReceipt({ hash: approveHash });
+      if (approveReceipt.status !== 'success') {
+        throw new Error(`Gagal approve MockIDRX ke IDRXSavingsVault (tx: ${approveHash})`);
+      }
+
+      // 3. Panggil fungsi resmi distributeYield(uint256 amount)
+      txHash = await relayerWalletClient.sendTransaction({
+        to: config.contracts.idrxSavingsVault,
+        data: encodeFunctionData({
+          abi: IDRX_SAVINGS_VAULT_ABI,
+          functionName: 'distributeYield',
+          args: [yieldAmountWei],
+        }),
+      });
+      const distributeReceipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+      if (distributeReceipt.status !== 'success') {
+        throw new Error(`Transaksi distributeYield gagal on-chain (tx: ${txHash})`);
+      }
+      method = 'distributeYield';
+    } else {
+      // Fallback langsung: mint MockIDRX ke kontrak IDRXSavingsVault agar totalAssets() & convertToAssets() naik
+      txHash = await relayerWalletClient.sendTransaction({
+        to: config.contracts.mockIdrx,
+        data: encodeFunctionData({
+          abi: MOCK_IDRX_ABI,
+          functionName: 'mint',
+          args: [config.contracts.idrxSavingsVault, yieldAmountWei],
+        }),
+      });
+      const mintReceipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+      if (mintReceipt.status !== 'success') {
+        throw new Error(`Transaksi mint yield ke vault gagal on-chain (tx: ${txHash})`);
+      }
+      method = 'directMintDonation';
+    }
+
+    const [totalAssetsAfter, totalYieldDistributedAfter] = await Promise.all([
+      publicClient.readContract({
+        address: config.contracts.idrxSavingsVault,
+        abi: IDRX_SAVINGS_VAULT_ABI,
+        functionName: 'totalAssets',
+      }),
+      publicClient.readContract({
+        address: config.contracts.idrxSavingsVault,
+        abi: IDRX_SAVINGS_VAULT_ABI,
+        functionName: 'totalYieldDistributed',
+      }),
+    ]);
+
+    return {
+      txHash,
+      method,
+      yieldAmountIDR: formatUnits(yieldAmountWei, 18),
+      totalAssetsBeforeIDR: formatUnits(totalAssetsBefore, 18),
+      totalAssetsAfterIDR: formatUnits(totalAssetsAfter, 18),
+      totalYieldDistributedIDR: formatUnits(totalYieldDistributedAfter, 18),
+      gasSponsoredBy: relayerAccount.address,
+      explorerUrl: `${config.explorerBaseUrl}/tx/${txHash}`,
+      timestamp: new Date().toISOString(),
+    };
+  });
+}
+
+/**
+ * Mengirimkan dana operasional cair (porsi 20% di EOA merchant) tanpa gas bagi merchant:
+ * - Mempertahankan invarian keamanan `MerchantAccount7702.withdrawOperational` yang hanya mengizinkan `onlyOwner`.
+ * - Untuk Demo Merchant EOA (0 ETH), merchant menandatangani EIP-2612 `Permit` pada `MockIDRX` secara off-chain
+ *   untuk nominal persis `amountIDR`, lalu Relayer membayar gas `permit` + `transferFrom` ke `toAddress`.
+ */
+export async function withdrawOperationalGasless(params: {
+  merchantAddress: Address;
+  toAddress: Address;
+  amountIDR: number | string;
+}): Promise<OperationalWithdrawalResult> {
+  return enqueueRelayerJob(async () => {
+    const { merchantAddress, toAddress, amountIDR } = params;
+    if (toAddress.toLowerCase() === zeroAddress) {
+      throw new Error('Alamat penerima (toAddress) tidak boleh zero address.');
+    }
+
+    const amountWei = parseUnits(String(amountIDR).trim(), 18);
+    if (amountWei <= 0n) {
+      throw new Error('Nominal pengiriman operasional harus lebih besar dari 0.');
+    }
+
+    const currentBalance = await publicClient.readContract({
+      address: config.contracts.mockIdrx,
+      abi: MOCK_IDRX_ABI,
+      functionName: 'balanceOf',
+      args: [merchantAddress],
+    });
+
+    if (currentBalance < amountWei) {
+      throw new Error(
+        `Saldo operasional cair tidak mencukupi. Tersedia: Rp ${formatUnits(currentBalance, 18)}, diminta: Rp ${formatUnits(amountWei, 18)}.`
+      );
+    }
+
+    const isDemoMerchant =
+      demoMerchantAccount !== undefined &&
+      demoMerchantAccount.address.toLowerCase() === merchantAddress.toLowerCase();
+
+    let txHash: Hex;
+    let permitTxHash: Hex | undefined;
+    let executionMode: OperationalWithdrawalResult['executionMode'];
+
+    if (isDemoMerchant && demoMerchantAccount) {
+      // Merchant menandatangani EIP-2612 Permit off-chain -> Relayer mensponsori gas permit + transferFrom
+      const [tokenName, permitNonce] = await Promise.all([
+        publicClient.readContract({
+          address: config.contracts.mockIdrx,
+          abi: MOCK_IDRX_ABI,
+          functionName: 'name',
+        }),
+        publicClient.readContract({
+          address: config.contracts.mockIdrx,
+          abi: MOCK_IDRX_ABI,
+          functionName: 'nonces',
+          args: [merchantAddress],
+        }),
+      ]);
+
+      const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
+      const permitSignature = await demoMerchantAccount.signTypedData({
+        domain: {
+          name: tokenName,
+          version: '1',
+          chainId: baseSepolia.id,
+          verifyingContract: config.contracts.mockIdrx,
+        },
+        types: ERC20_PERMIT_TYPES,
+        primaryType: 'Permit',
+        message: {
+          owner: merchantAddress,
+          spender: relayerAccount.address,
+          value: amountWei,
+          nonce: permitNonce,
+          deadline,
+        },
+      });
+
+      const parsedSig = parseSignature(permitSignature);
+      const v = Number(parsedSig.v ?? BigInt(27 + parsedSig.yParity));
+
+      permitTxHash = await relayerWalletClient.sendTransaction({
+        to: config.contracts.mockIdrx,
+        data: encodeFunctionData({
+          abi: MOCK_IDRX_ABI,
+          functionName: 'permit',
+          args: [merchantAddress, relayerAccount.address, amountWei, deadline, v, parsedSig.r, parsedSig.s],
+        }),
+      });
+      const permitReceipt = await publicClient.waitForTransactionReceipt({ hash: permitTxHash });
+      if (permitReceipt.status !== 'success') {
+        throw new Error(`Transaksi EIP-2612 permit gagal on-chain (tx: ${permitTxHash})`);
+      }
+
+      txHash = await relayerWalletClient.sendTransaction({
+        to: config.contracts.mockIdrx,
+        data: encodeFunctionData({
+          abi: MOCK_IDRX_ABI,
+          functionName: 'transferFrom',
+          args: [merchantAddress, toAddress, amountWei],
+        }),
+      });
+      const transferReceipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+      if (transferReceipt.status !== 'success') {
+        throw new Error(`Transaksi transferFrom operasional gagal on-chain (tx: ${txHash})`);
+      }
+      executionMode = 'eip2612-gasless-permit';
+    } else if (merchantAddress.toLowerCase() === relayerAccount.address.toLowerCase()) {
+      // Jika EOA merchant identik dengan relayer (owner), panggil withdrawOperational langsung
+      txHash = await relayerWalletClient.sendTransaction({
+        to: merchantAddress,
+        data: encodeFunctionData({
+          abi: MERCHANT_ACCOUNT_7702_ABI,
+          functionName: 'withdrawOperational',
+          args: [toAddress, amountWei],
+        }),
+      });
+      const withdrawReceipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+      if (withdrawReceipt.status !== 'success') {
+        throw new Error(`Transaksi withdrawOperational gagal on-chain (tx: ${txHash})`);
+      }
+      executionMode = 'owner-withdraw-operational';
+    } else {
+      // Cek apakah dompet eksternal sudah memberikan allowance ke Relayer
+      const allowance = await publicClient.readContract({
+        address: config.contracts.mockIdrx,
+        abi: MOCK_IDRX_ABI,
+        functionName: 'allowance',
+        args: [merchantAddress, relayerAccount.address],
+      });
+
+      if (allowance < amountWei) {
+        throw new Error(
+          `MerchantAccount7702.withdrawOperational dilindungi guard onlyOwner (Relayer dilarang menarik dana operasional tanpa tanda tangan pemilik). ` +
+            `Gunakan Demo Merchant EOA (gasless EIP-2612 Permit) atau berikan allowance MockIDRX ke Relayer (${relayerAccount.address}).`
+        );
+      }
+
+      txHash = await relayerWalletClient.sendTransaction({
+        to: config.contracts.mockIdrx,
+        data: encodeFunctionData({
+          abi: MOCK_IDRX_ABI,
+          functionName: 'transferFrom',
+          args: [merchantAddress, toAddress, amountWei],
+        }),
+      });
+      const transferReceipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+      if (transferReceipt.status !== 'success') {
+        throw new Error(`Transaksi transferFrom gagal on-chain (tx: ${txHash})`);
+      }
+      executionMode = 'preapproved-transferFrom';
+    }
+
+    const remainingOperationalWei = await publicClient.readContract({
+      address: config.contracts.mockIdrx,
+      abi: MOCK_IDRX_ABI,
+      functionName: 'balanceOf',
+      args: [merchantAddress],
+    });
+
+    return {
+      txHash,
+      permitTxHash,
+      merchantAddress,
+      toAddress,
+      amountIDR: formatUnits(amountWei, 18),
+      remainingOperationalIDR: formatUnits(remainingOperationalWei, 18),
+      executionMode,
+      gasSponsoredBy: relayerAccount.address,
+      explorerUrl: `${config.explorerBaseUrl}/tx/${txHash}`,
+      permitExplorerUrl: permitTxHash ? `${config.explorerBaseUrl}/tx/${permitTxHash}` : undefined,
+      timestamp: new Date().toISOString(),
+    };
   });
 }

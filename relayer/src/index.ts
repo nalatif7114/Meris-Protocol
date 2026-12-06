@@ -9,6 +9,8 @@ import {
   publicClient,
   relayerAccount,
   simulateQrisPaymentAndAutoSplit,
+  simulateVaultYieldDistribution,
+  withdrawOperationalGasless,
 } from './eip7702Service.js';
 
 const app = express();
@@ -25,6 +27,36 @@ const simulatePaymentSchema = z.object({
     .string()
     .refine((val): val is Address => isAddress(val), {
       message: 'merchantAddress harus berupa alamat Ethereum valid (0x...)',
+    }),
+  amountIDR: z
+    .union([z.number(), z.string()])
+    .transform((val) => Number(val))
+    .refine((val) => Number.isFinite(val) && val > 0, {
+      message: 'amountIDR harus berupa angka positif lebih dari 0',
+    }),
+});
+
+const simulateYieldSchema = z.object({
+  yieldAmountIDR: z
+    .union([z.number(), z.string()])
+    .optional()
+    .default(5000)
+    .transform((val) => Number(val))
+    .refine((val) => Number.isFinite(val) && val > 0, {
+      message: 'yieldAmountIDR harus berupa angka positif lebih dari 0',
+    }),
+});
+
+const withdrawOperationalSchema = z.object({
+  merchantAddress: z
+    .string()
+    .refine((val): val is Address => isAddress(val), {
+      message: 'merchantAddress harus berupa alamat Ethereum valid (0x...)',
+    }),
+  toAddress: z
+    .string()
+    .refine((val): val is Address => isAddress(val), {
+      message: 'toAddress harus berupa alamat Ethereum valid (0x...)',
     }),
   amountIDR: z
     .union([z.number(), z.string()])
@@ -99,6 +131,80 @@ app.post('/api/qris/simulate-payment', async (req: Request, res: Response) => {
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Terjadi kesalahan saat mengeksekusi relayer';
     console.error('[Relayer Error]', error);
+    res.status(500).json({
+      success: false,
+      error: message,
+    });
+  }
+});
+
+/**
+ * POST /api/vault/simulate-yield
+ * Body: { yieldAmountIDR?: 5000 }
+ * Menyuntikkan yield harian ke IDRXSavingsVault (ERC-4626) agar convertToAssets per share sIDRX langsung naik on-chain.
+ */
+app.post('/api/vault/simulate-yield', async (req: Request, res: Response) => {
+  const parsed = simulateYieldSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      error: 'Validasi payload simulate-yield gagal',
+      details: parsed.error.flatten().fieldErrors,
+    });
+    return;
+  }
+
+  try {
+    const result = await simulateVaultYieldDistribution({
+      yieldAmountIDR: parsed.data.yieldAmountIDR,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: `Yield sebesar Rp ${parsed.data.yieldAmountIDR.toLocaleString('id-ID')} berhasil didistribusikan ke IDRXSavingsVault.`,
+      data: result,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Gagal menyimulasikan distribusi yield vault';
+    console.error('[Yield Simulator Error]', error);
+    res.status(500).json({
+      success: false,
+      error: message,
+    });
+  }
+});
+
+/**
+ * POST /api/merchant/withdraw-operational
+ * Body: { merchantAddress: "0x...", toAddress: "0x...", amountIDR: 25000 }
+ * Mengirim dana operasional cair (20%) dari EOA merchant ke toAddress secara gasless (gas dibayar Relayer).
+ */
+app.post('/api/merchant/withdraw-operational', async (req: Request, res: Response) => {
+  const parsed = withdrawOperationalSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      error: 'Validasi payload withdraw-operational gagal',
+      details: parsed.error.flatten().fieldErrors,
+    });
+    return;
+  }
+
+  try {
+    const result = await withdrawOperationalGasless({
+      merchantAddress: parsed.data.merchantAddress,
+      toAddress: parsed.data.toAddress,
+      amountIDR: parsed.data.amountIDR,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: 'Dana operasional berhasil dikirim secara gasless ke alamat tujuan.',
+      data: result,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Gagal mengirim dana operasional merchant';
+    console.error('[Withdraw Operational Error]', error);
     res.status(500).json({
       success: false,
       error: message,

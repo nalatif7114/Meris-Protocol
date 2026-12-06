@@ -25,6 +25,13 @@ export const IDRX_SAVINGS_VAULT_ABI = [
   },
   {
     type: 'function',
+    name: 'decimals',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint8' }],
+  },
+  {
+    type: 'function',
     name: 'convertToAssets',
     stateMutability: 'view',
     inputs: [{ name: 'shares', type: 'uint256' }],
@@ -43,6 +50,28 @@ export const IDRX_SAVINGS_VAULT_ABI = [
     stateMutability: 'view',
     inputs: [],
     outputs: [{ name: '', type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    name: 'withdraw',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'assets', type: 'uint256' },
+      { name: 'receiver', type: 'address' },
+      { name: 'owner', type: 'address' },
+    ],
+    outputs: [{ name: 'shares', type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    name: 'redeem',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'shares', type: 'uint256' },
+      { name: 'receiver', type: 'address' },
+      { name: 'owner', type: 'address' },
+    ],
+    outputs: [{ name: 'assets', type: 'uint256' }],
   },
 ] as const;
 
@@ -77,6 +106,13 @@ export const TAX_ESCROW_VAULT_ABI = [
   },
   {
     type: 'function',
+    name: 'resolveSettlementRecipient',
+    stateMutability: 'view',
+    inputs: [{ name: 'merchant', type: 'address' }],
+    outputs: [{ name: '', type: 'address' }],
+  },
+  {
+    type: 'function',
     name: 'taxCycles',
     stateMutability: 'view',
     inputs: [
@@ -89,6 +125,26 @@ export const TAX_ESCROW_VAULT_ABI = [
       { name: 'unlockTimestamp', type: 'uint64' },
       { name: 'settled', type: 'bool' },
     ],
+  },
+  {
+    type: 'function',
+    name: 'settleTax',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'merchant', type: 'address' },
+      { name: 'cycleId', type: 'uint256' },
+    ],
+    outputs: [{ name: 'settledAmount', type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    name: 'settleAllMaturedTax',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'merchant', type: 'address' },
+      { name: 'maxCycles', type: 'uint256' },
+    ],
+    outputs: [{ name: 'totalPayout', type: 'uint256' }],
   },
 ] as const;
 
