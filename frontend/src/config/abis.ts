@@ -92,6 +92,21 @@ export const TAX_ESCROW_VAULT_ABI = [
   },
 ] as const;
 
+export const AUTO_SPLIT_EXECUTED_EVENT = {
+  type: 'event',
+  name: 'AutoSplitExecuted',
+  anonymous: false,
+  inputs: [
+    { name: 'merchantEOA', type: 'address', indexed: true },
+    { name: 'executor', type: 'address', indexed: true },
+    { name: 'grossAmount', type: 'uint256', indexed: false },
+    { name: 'taxAmount', type: 'uint256', indexed: false },
+    { name: 'savingsAmount', type: 'uint256', indexed: false },
+    { name: 'operationalRetained', type: 'uint256', indexed: false },
+    { name: 'vaultSharesMinted', type: 'uint256', indexed: false },
+  ],
+} as const;
+
 export const MERCHANT_ACCOUNT_7702_ABI = [
   {
     type: 'function',
@@ -116,18 +131,5 @@ export const MERCHANT_ACCOUNT_7702_ABI = [
       { name: 'nonce', type: 'uint256' },
     ],
   },
-  {
-    type: 'event',
-    name: 'AutoSplitExecuted',
-    anonymous: false,
-    inputs: [
-      { name: 'merchantEOA', type: 'address', indexed: true },
-      { name: 'executor', type: 'address', indexed: true },
-      { name: 'grossAmount', type: 'uint256', indexed: false },
-      { name: 'taxAmount', type: 'uint256', indexed: false },
-      { name: 'savingsAmount', type: 'uint256', indexed: false },
-      { name: 'operationalRetained', type: 'uint256', indexed: false },
-      { name: 'vaultSharesMinted', type: 'uint256', indexed: false },
-    ],
-  },
+  AUTO_SPLIT_EXECUTED_EVENT,
 ] as const;
