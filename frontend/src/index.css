@@ -3,6 +3,10 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
   html,
   body {
     background-color: #09090b;
@@ -24,6 +28,53 @@
   }
   ::-webkit-scrollbar-thumb:hover {
     background: #3f3f46;
+  }
+
+  /* Precision fintech range slider */
+  input[type='range'].kora-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+  }
+
+  input[type='range'].kora-slider::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  input[type='range'].kora-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    margin-top: -6px;
+    height: 16px;
+    width: 16px;
+    border-radius: 9999px;
+    background: #10b981;
+    border: 2px solid #09090b;
+    box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.55);
+    cursor: pointer;
+    transition: transform 140ms ease, background-color 140ms ease;
+  }
+
+  input[type='range'].kora-slider::-webkit-slider-thumb:hover {
+    transform: scale(1.12);
+    background: #34d399;
+  }
+
+  input[type='range'].kora-slider::-moz-range-track {
+    height: 4px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  input[type='range'].kora-slider::-moz-range-thumb {
+    height: 16px;
+    width: 16px;
+    border-radius: 9999px;
+    background: #10b981;
+    border: 2px solid #09090b;
+    cursor: pointer;
   }
 }
 
@@ -47,6 +98,27 @@
     border-color: rgba(255, 255, 255, 0.2);
   }
 
+  .overview-atmosphere {
+    background-image: radial-gradient(
+        ellipse 80% 50% at 50% -20%,
+        rgba(16, 185, 129, 0.12),
+        transparent 70%
+      ),
+      radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px);
+    background-size: 100% 720px, 24px 24px;
+    background-repeat: no-repeat, repeat;
+    background-position: top center, top left;
+  }
+
+  .marquee-mask {
+    mask-image: linear-gradient(to right, transparent, black 10%, black 90%, transparent);
+    -webkit-mask-image: linear-gradient(to right, transparent, black 10%, black 90%, transparent);
+  }
+
+  .bento-spotlight {
+    background: radial-gradient(420px circle at 100% 0%, rgba(16, 185, 129, 0.09), transparent 60%);
+  }
+
   /* Perforated physical receipt divider */
   .receipt-perforation {
     background-image: linear-gradient(to right, #d4d4d8 50%, transparent 50%);
@@ -54,4 +126,25 @@
     background-size: 10px 1px;
     background-repeat: repeat-x;
   }
+}
+
+/* Unlayered marquee animation so Tailwind/PostCSS never purges or overrides it */
+@keyframes kora-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.kora-marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: kora-marquee 28s linear infinite;
+}
+
+.kora-marquee-wrapper:hover .kora-marquee-track {
+  animation-play-state: paused;
 }
