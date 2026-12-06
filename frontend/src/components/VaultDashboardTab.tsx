@@ -12,20 +12,14 @@ import { baseSepolia } from 'wagmi/chains';
 import { formatUnits, isAddress, parseUnits, type Address } from 'viem';
 import {
   AlertTriangle,
-  ArrowDownToLine,
+  Check,
   CheckCircle2,
-  Clock,
+  Copy,
   ExternalLink,
   Info,
-  Landmark,
   Loader2,
   Lock,
   RefreshCw,
-  Send,
-  ShieldCheck,
-  Sparkles,
-  TrendingUp,
-  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -73,18 +67,19 @@ export function VaultDashboardTab({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [onChainLogs, setOnChainLogs] = useState<SplitTransactionItem[]>([]);
   const [isLoadingLogs, setIsLoadingLogs] = useState(false);
+  const [copiedDelegation, setCopiedDelegation] = useState(false);
 
-  // State aksi interaktif Stage 3
+  // Interactive Treasury Actions state
   const [actionNotice, setActionNotice] = useState<ActionNotice | null>(null);
   const [isSimulatingYield, setIsSimulatingYield] = useState(false);
 
-  // Modal: Kirim Dana Operasional (Gasless)
+  // Modal 1: Kirim Dana Operasional (Gasless)
   const [showOperationalModal, setShowOperationalModal] = useState(false);
   const [opRecipient, setOpRecipient] = useState<string>('');
   const [opAmountInput, setOpAmountInput] = useState<string>('');
   const [isSendingOperational, setIsSendingOperational] = useState(false);
 
-  // Modal: Tarik Tabungan ERC-4626
+  // Modal 2: Tarik Tabungan ERC-4626
   const [showSavingsModal, setShowSavingsModal] = useState(false);
   const [savingsWithdrawMode, setSavingsWithdrawMode] = useState<'withdraw' | 'redeem'>('redeem');
   const [savingsWithdrawInput, setSavingsWithdrawInput] = useState<string>('');
@@ -106,18 +101,16 @@ export function VaultDashboardTab({
     return () => clearInterval(timer);
   }, []);
 
-  // Cek apakah EOA merchant sudah memiliki designator delegasi EIP-7702 (`0xef0100...`)
+  // Cek designator bytecode delegasi EIP-7702 (`0xef0100...`)
   const { data: merchantCode, refetch: refetchCode } = useBytecode({
     address: merchantAddress,
     chainId: baseSepolia.id,
     query: { enabled: contractsReady },
   });
 
+  const expectedDelegationCode = `0xef0100${ENV.contracts.merchantAccount7702.slice(2).toLowerCase()}`;
   const isDelegated7702 = Boolean(
-    merchantCode &&
-      merchantCode
-        .toLowerCase()
-        .startsWith(`0xef0100${ENV.contracts.merchantAccount7702.slice(2).toLowerCase()}`)
+    merchantCode && merchantCode.toLowerCase().startsWith(expectedDelegationCode)
   );
 
   // Batch Multicall Real-Time dari Base Sepolia
@@ -199,7 +192,7 @@ export function VaultDashboardTab({
   const taxSettlementRecipient =
     (multicallData?.[7]?.result as Address | undefined) ?? merchantAddress;
 
-  // Konversi ERC-4626 shares -> total aset IDRX riil (termasuk yield harian yang masuk)
+  // Konversi ERC-4626 shares -> total aset IDRX riil
   const { data: savingsAssetsWei = 0n, refetch: refetchSavingsAssets } = useReadContract({
     address: ENV.contracts.idrxSavingsVault,
     abi: IDRX_SAVINGS_VAULT_ABI,
@@ -212,7 +205,7 @@ export function VaultDashboardTab({
     },
   });
 
-  // Baca detail siklus pajak aktif untuk menampilkan cycleId, nominal, dan countdown tanggal buka kunci SPT
+  // Detail siklus pajak aktif
   const hasActiveTaxCycle = taxCycleCount > 0n && nextUnsettledCycleId < taxCycleCount;
   const { data: activeTaxCycle, refetch: refetchTaxCycle } = useReadContract({
     address: ENV.contracts.taxEscrowVault,
@@ -226,7 +219,7 @@ export function VaultDashboardTab({
     },
   });
 
-  // Statistik pokok setoran tabungan dari ERC-7201 storage di EOA merchant (jika sudah terdelegasi)
+  // Statistik pokok dari ERC-7201 storage di EOA merchant
   const { data: accountingStats, refetch: refetchAccounting } = useReadContract({
     address: merchantAddress,
     abi: MERCHANT_ACCOUNT_7702_ABI,
@@ -247,7 +240,6 @@ export function VaultDashboardTab({
     void fetchOnChainSplitLogs();
   }
 
-  // Refresh otomatis setiap kali simulasi pembayaran di Tab 1 selesai atau tx wallet terkonfirmasi
   useEffect(() => {
     if (refreshTrigger > 0 || isWalletTxConfirmed) {
       refreshAllOnChainData();
@@ -255,7 +247,6 @@ export function VaultDashboardTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshTrigger, isWalletTxConfirmed]);
 
-  // Tarik event on-chain `AutoSplitExecuted` langsung dari Base Sepolia (5000 blok terakhir)
   async function fetchOnChainSplitLogs() {
     if (!publicClient || !contractsReady) return;
     setIsLoadingLogs(true);
@@ -295,7 +286,7 @@ export function VaultDashboardTab({
 
       setOnChainLogs(mapped);
     } catch {
-      // Abaikan jika RPC membatasi rentang getLogs; tetap tampilkan log dari Relayer API
+      // Tetap tampilkan log dari Relayer API jika RPC membatasi getLogs
     } finally {
       setIsLoadingLogs(false);
     }
@@ -306,7 +297,6 @@ export function VaultDashboardTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [merchantAddress, contractsReady]);
 
-  // Gabungkan transaksi dari Relayer API & on-chain logs tanpa duplikasi hash
   const mergedTransactions = useMemo(() => {
     const byHash = new Map<string, SplitTransactionItem>();
     for (const tx of sessionTransactions) {
@@ -320,8 +310,24 @@ export function VaultDashboardTab({
     return Array.from(byHash.values());
   }, [sessionTransactions, onChainLogs]);
 
-  // Hitung estimasi yield harian + yield aktual yang sudah diperoleh merchant
+  // Kalkulasi metrik finansial & komposisi portofolio
+  const operationalNum = Number(formatUnits(operationalWei, 18));
   const savingsNumeric = Number(formatUnits(savingsAssetsWei, 18));
+  const taxNum = Number(formatUnits(taxLockedWei, 18));
+  const totalPortfolioWei = operationalWei + savingsAssetsWei + taxLockedWei;
+  const totalPortfolioNum = operationalNum + savingsNumeric + taxNum;
+
+  const portfolioPct = useMemo(() => {
+    if (totalPortfolioNum <= 0) {
+      return { op: 0, savings: 0, tax: 0 };
+    }
+    return {
+      op: (operationalNum / totalPortfolioNum) * 100,
+      savings: (savingsNumeric / totalPortfolioNum) * 100,
+      tax: (taxNum / totalPortfolioNum) * 100,
+    };
+  }, [operationalNum, savingsNumeric, taxNum, totalPortfolioNum]);
+
   const estimatedDailyYieldIDR = (savingsNumeric * (ENV.estimatedApyPercent / 100)) / 365;
   const principalDepositedWei = accountingStats ? accountingStats[2] : 0n;
   const realizedYieldWei =
@@ -340,11 +346,57 @@ export function VaultDashboardTab({
     (connectedAddress.toLowerCase() === merchantAddress.toLowerCase() ||
       connectedAddress.toLowerCase() === taxSettlementRecipient.toLowerCase());
 
-  const totalPortfolioWei = operationalWei + savingsAssetsWei + taxLockedWei;
+  // Instant inline validation for Modal 1 (Operational Transfer)
+  const opValidation = useMemo(() => {
+    const recipient = opRecipient.trim();
+    const amountNum = Number(opAmountInput.replace(/[^0-9.]/g, ''));
+    const recipientError =
+      recipient.length > 0 && !isAddress(recipient) ? 'Format alamat EVM (0x...) tidak valid.' : null;
+    const amountError =
+      opAmountInput.length > 0 && (!Number.isFinite(amountNum) || amountNum <= 0)
+        ? 'Nominal harus lebih besar dari Rp 0.'
+        : amountNum > operationalNum
+          ? `Melebihi saldo cair (${formatWeiToIDR(operationalWei)}).`
+          : null;
+    const isValid =
+      isAddress(recipient) &&
+      Number.isFinite(amountNum) &&
+      amountNum > 0 &&
+      amountNum <= operationalNum;
+    return { recipient, amountNum, recipientError, amountError, isValid };
+  }, [opRecipient, opAmountInput, operationalNum, operationalWei]);
 
-  // =========================================================================
-  // HANDLER 1: Simulasikan Distribusi Yield (+Rp 5.000) via Relayer API
-  // =========================================================================
+  // Instant inline validation for Modal 2 (Savings Withdraw)
+  const savingsValidation = useMemo(() => {
+    if (savingsWithdrawMode === 'redeem') {
+      return { error: null, isValid: savingsShares > 0n };
+    }
+    const cleaned = savingsWithdrawInput.replace(/[^0-9.]/g, '');
+    const amountNum = Number(cleaned);
+    if (savingsWithdrawInput.length === 0) {
+      return { error: null, isValid: false };
+    }
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+      return { error: 'Masukkan nominal penarikan > Rp 0.', isValid: false };
+    }
+    if (amountNum > savingsNumeric) {
+      return { error: `Melebihi aset tabungan (${formatWeiToIDR(savingsAssetsWei)}).`, isValid: false };
+    }
+    return { error: null, isValid: true };
+  }, [savingsWithdrawMode, savingsWithdrawInput, savingsShares, savingsNumeric, savingsAssetsWei]);
+
+  async function handleCopyDelegation() {
+    const valueToCopy = isDelegated7702 && merchantCode ? merchantCode : ENV.contracts.merchantAccount7702;
+    try {
+      await navigator.clipboard.writeText(valueToCopy);
+      setCopiedDelegation(true);
+      setTimeout(() => setCopiedDelegation(false), 1600);
+    } catch {
+      // Clipboard API tidak tersedia
+    }
+  }
+
+  // HANDLER 1: Simulasikan Distribusi Yield (+Rp 5.000)
   async function handleSimulateYield() {
     setIsSimulatingYield(true);
     setActionNotice(null);
@@ -362,8 +414,8 @@ export function VaultDashboardTab({
 
       setActionNotice({
         type: 'success',
-        title: `Distribusi Yield +${formatIDR(payload.data.yieldAmountIDR, false)} Berhasil!`,
-        detail: `Total aset IDRXSavingsVault naik dari ${formatIDR(payload.data.totalAssetsBeforeIDR)} menjadi ${formatIDR(payload.data.totalAssetsAfterIDR)} (${payload.data.method}).`,
+        title: `Distribusi Yield +${formatIDR(payload.data.yieldAmountIDR, false)} Terkonfirmasi`,
+        detail: `Total aset vault meningkat dari ${formatIDR(payload.data.totalAssetsBeforeIDR)} menjadi ${formatIDR(payload.data.totalAssetsAfterIDR)} (${payload.data.method}).`,
         txUrl: payload.data.explorerUrl,
       });
 
@@ -379,30 +431,9 @@ export function VaultDashboardTab({
     }
   }
 
-  // =========================================================================
-  // HANDLER 2: Kirim Dana Operasional (Gasless) via Relayer API
-  // =========================================================================
+  // HANDLER 2: Kirim Dana Operasional (Gasless via EIP-2612)
   async function handleSubmitOperationalTransfer() {
-    const cleanedRecipient = opRecipient.trim();
-    const cleanedAmount = Number(opAmountInput.replace(/[^0-9.]/g, ''));
-
-    if (!isAddress(cleanedRecipient)) {
-      setActionNotice({
-        type: 'error',
-        title: 'Alamat Penerima Tidak Valid',
-        detail: 'Masukkan alamat dompet tujuan Ethereum/Base yang valid (diawali 0x...).',
-      });
-      return;
-    }
-
-    if (!Number.isFinite(cleanedAmount) || cleanedAmount <= 0) {
-      setActionNotice({
-        type: 'error',
-        title: 'Nominal Tidak Valid',
-        detail: 'Masukkan nominal pengiriman Rupiah lebih besar dari Rp 0.',
-      });
-      return;
-    }
+    if (!opValidation.isValid) return;
 
     setIsSendingOperational(true);
     setActionNotice(null);
@@ -413,8 +444,8 @@ export function VaultDashboardTab({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           merchantAddress,
-          toAddress: cleanedRecipient,
-          amountIDR: cleanedAmount,
+          toAddress: opValidation.recipient,
+          amountIDR: opValidation.amountNum,
         }),
       });
 
@@ -425,8 +456,8 @@ export function VaultDashboardTab({
 
       setActionNotice({
         type: 'success',
-        title: `Pengiriman Operasional ${formatIDR(payload.data.amountIDR)} Berhasil (Gasless)!`,
-        detail: `Terkirim ke ${shortenAddress(payload.data.toAddress, 6)}. Sisa saldo operasional cair: ${formatIDR(payload.data.remainingOperationalIDR)}.`,
+        title: `Operasional ${formatIDR(payload.data.amountIDR)} Terkirim (Gasless)`,
+        detail: `Tujuan ${shortenAddress(payload.data.toAddress, 6)} · Sisa saldo cair: ${formatIDR(payload.data.remainingOperationalIDR)}.`,
         txUrl: payload.data.explorerUrl,
         secondaryTxUrl: payload.data.permitExplorerUrl,
       });
@@ -445,24 +476,14 @@ export function VaultDashboardTab({
     }
   }
 
-  // =========================================================================
-  // HANDLER 3: Tarik Tabungan ERC-4626 (`redeem` / `withdraw`) via Wallet
-  // =========================================================================
+  // HANDLER 3: Tarik Tabungan ERC-4626 (redeem / withdraw)
   async function handleWalletSavingsWithdraw() {
-    if (!isConnectedAsMerchant) {
-      setActionNotice({
-        type: 'error',
-        title: 'Hubungkan Dompet EOA Merchant',
-        detail: `Untuk keamanan non-kustodial, penarikan sIDRX hanya dapat ditandatangani langsung oleh pemilik EOA (${shortenAddress(merchantAddress, 6)}).`,
-      });
-      return;
-    }
+    if (!isConnectedAsMerchant || !savingsValidation.isValid) return;
 
     setActionNotice(null);
     try {
       let hash: `0x${string}`;
       if (savingsWithdrawMode === 'redeem') {
-        if (savingsShares <= 0n) throw new Error('Saldo shares sIDRX Anda saat ini 0.');
         hash = await writeContractAsync({
           address: ENV.contracts.idrxSavingsVault,
           abi: IDRX_SAVINGS_VAULT_ABI,
@@ -472,13 +493,7 @@ export function VaultDashboardTab({
         });
       } else {
         const cleaned = savingsWithdrawInput.replace(/[^0-9.]/g, '');
-        if (!cleaned || Number(cleaned) <= 0) {
-          throw new Error('Masukkan nominal IDRX yang ingin ditarik dari vault.');
-        }
         const assetsWei = parseUnits(cleaned, 18);
-        if (assetsWei > savingsAssetsWei) {
-          throw new Error('Nominal melebihi total aset tabungan yang dapat ditarik.');
-        }
         hash = await writeContractAsync({
           address: ENV.contracts.idrxSavingsVault,
           abi: IDRX_SAVINGS_VAULT_ABI,
@@ -490,8 +505,8 @@ export function VaultDashboardTab({
 
       setActionNotice({
         type: 'success',
-        title: 'Transaksi Penarikan Tabungan ERC-4626 Dikirim!',
-        detail: 'Menunggu konfirmasi blok di Base Sepolia. Dana IDRX akan masuk langsung ke EOA merchant.',
+        title: 'Transaksi Penarikan ERC-4626 Dikirim',
+        detail: 'Menunggu konfirmasi blok Base Sepolia. IDRX cair dikirim langsung ke EOA merchant.',
         txUrl: getBaseScanTxUrl(hash),
       });
       setShowSavingsModal(false);
@@ -500,21 +515,19 @@ export function VaultDashboardTab({
       setActionNotice({
         type: 'error',
         title: 'Penarikan Tabungan Dibatalkan / Gagal',
-        detail: error instanceof Error ? error.message : 'Transaksi ditolak di dompet.',
+        detail: error instanceof Error ? error.message : 'Transaksi ditolak oleh dompet.',
       });
     }
   }
 
-  // =========================================================================
-  // HANDLER 4: Setor / Klaim SPT dari TaxEscrowVault (settleTax)
-  // =========================================================================
+  // HANDLER 4: Setor / Klaim SPT dari TaxEscrowVault
   async function handleSettleTaxCycle() {
     if (!canSettleTaxNow) return;
     if (!canWalletSettleTax) {
       setActionNotice({
         type: 'error',
         title: 'Otorisasi Pemilik Diperlukan',
-        detail: `Hubungkan dompet Merchant (${shortenAddress(merchantAddress, 6)}) atau dompet Settlement SPT (${shortenAddress(taxSettlementRecipient, 6)}) untuk mencairkan Siklus #${nextUnsettledCycleId.toString()}.`,
+        detail: `Hubungkan dompet Merchant (${shortenAddress(merchantAddress, 6)}) atau Settlement SPT (${shortenAddress(taxSettlementRecipient, 6)}) untuk mencairkan Siklus #${nextUnsettledCycleId.toString()}.`,
       });
       return;
     }
@@ -531,8 +544,8 @@ export function VaultDashboardTab({
 
       setActionNotice({
         type: 'success',
-        title: `Pencairan Pajak SPT Siklus #${nextUnsettledCycleId.toString()} Dikirim!`,
-        detail: `Dana pajak akan ditransfer ke alamat settlement ${shortenAddress(taxSettlementRecipient, 6)}.`,
+        title: `Settlement SPT Siklus #${nextUnsettledCycleId.toString()} Dikirim`,
+        detail: `Dana pajak disalurkan ke ${shortenAddress(taxSettlementRecipient, 6)}.`,
         txUrl: getBaseScanTxUrl(hash),
       });
     } catch (error) {
@@ -545,36 +558,36 @@ export function VaultDashboardTab({
   }
 
   return (
-    <div className="space-y-6">
-      {/* Banner Notifikasi Aksi Treasury Real-Time */}
+    <div className="space-y-4">
+      {/* Inline Action Notification Banner */}
       {actionNotice && (
         <div
-          className={`flex items-start justify-between gap-4 rounded-2xl border p-4 text-sm shadow-lg ${
+          className={`flex items-start justify-between gap-4 rounded-xl border p-4 text-xs ${
             actionNotice.type === 'success'
-              ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-100'
-              : 'border-rose-500/40 bg-rose-950/40 text-rose-100'
+              ? 'border-[#10B981]/30 bg-[#10B981]/[0.08] text-[#FAFAFA]'
+              : 'border-rose-500/30 bg-rose-500/[0.08] text-rose-100'
           }`}
         >
-          <div className="flex items-start gap-3">
+          <div className="flex items-start gap-2.5">
             {actionNotice.type === 'success' ? (
-              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#10B981]" />
             ) : (
-              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
             )}
             <div>
               <p className="font-semibold">{actionNotice.title}</p>
-              <p className="mt-0.5 text-xs opacity-90">{actionNotice.detail}</p>
+              <p className="mt-0.5 text-[#A1A1AA]">{actionNotice.detail}</p>
               {(actionNotice.txUrl || actionNotice.secondaryTxUrl) && (
-                <div className="mt-2 flex flex-wrap gap-3 text-xs">
+                <div className="mt-2 flex flex-wrap gap-4 font-mono">
                   {actionNotice.txUrl && (
                     <a
                       href={actionNotice.txUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-semibold text-emerald-300 underline-offset-2 hover:underline"
+                      className="inline-flex items-center gap-1 text-[#10B981] hover:underline"
                     >
-                      Lihat Transaksi di BaseScan Sepolia
-                      <ExternalLink className="h-3.5 w-3.5" />
+                      BaseScan Sepolia
+                      <ExternalLink className="h-3 w-3" />
                     </a>
                   )}
                   {actionNotice.secondaryTxUrl && (
@@ -582,10 +595,10 @@ export function VaultDashboardTab({
                       href={actionNotice.secondaryTxUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-slate-300 underline-offset-2 hover:text-white hover:underline"
+                      className="inline-flex items-center gap-1 text-[#A1A1AA] hover:text-[#FAFAFA] hover:underline"
                     >
-                      Lihat Tx EIP-2612 Permit
-                      <ExternalLink className="h-3.5 w-3.5" />
+                      Tx EIP-2612 Permit
+                      <ExternalLink className="h-3 w-3" />
                     </a>
                   )}
                 </div>
@@ -595,133 +608,207 @@ export function VaultDashboardTab({
           <button
             type="button"
             onClick={() => setActionNotice(null)}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded p-1 text-[#71717A] transition-colors hover:bg-white/[0.06] hover:text-[#FAFAFA]"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
-      {/* Banner Ringkasan Total Kekayaan & Status EIP-7702 */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
-            Total Aset Terkelola Kora-PayFi (Live Base Sepolia)
-          </p>
-          <p className="mt-1 font-mono text-3xl font-extrabold text-white">
-            {formatWeiToIDR(totalPortfolioWei)}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <div
-            className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium ${
-              isDelegated7702
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
-            }`}
-          >
-            <ShieldCheck className="h-4 w-4" />
-            {isDelegated7702 ? 'EIP-7702 Aktif (ERC-7201 Isolated)' : 'EOA Belum Terdelegasi EIP-7702'}
-          </div>
-
-          <button
-            type="button"
-            onClick={refreshAllOnChainData}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isFetching || isLoadingLogs ? 'animate-spin' : ''}`} />
-            Sinkronkan RPC
-          </button>
-        </div>
-      </div>
-
-      {/* 3 Kartu Brankas Keuangan UMKM (Interaktif) */}
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-        {/* KARTU 1: Saldo Operasional (20%) */}
-        <div className="flex flex-col justify-between rounded-2xl border border-sky-500/30 bg-slate-900/90 p-6 shadow-xl">
+      {/* =================================================================== */}
+      {/* BENTO ROW 1: HERO METRIC & SEGMENTED PORTFOLIO COMPOSITION          */}
+      {/* =================================================================== */}
+      <section className="rounded-xl border border-white/[0.08] bg-[#111113] p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <div className="flex items-center justify-between">
-              <span className="rounded-lg bg-sky-500/15 p-2.5 text-sky-400">
-                <Wallet className="h-5 w-5" />
-              </span>
-              <span className="rounded-full bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-300">
-                Alokasi 20%
-              </span>
-            </div>
-            <h3 className="mt-4 text-sm font-medium text-slate-400">Saldo Operasional Cair (EOA)</h3>
-            <p className="mt-1 font-mono text-2xl font-bold text-white">{formatWeiToIDR(operationalWei)}</p>
-            <p className="mt-3 text-xs text-slate-400">
-              Tersedia langsung di dompet EOA{' '}
-              <span className="font-mono text-slate-300">{shortenAddress(merchantAddress)}</span> untuk
-              belanja bahan baku & bayar supplier tanpa ETH gas.
+            <p className="font-mono text-[11px] uppercase tracking-widest text-[#71717A]">
+              Total Aset Terkelola · Live Base Sepolia
+            </p>
+            <p className="mt-1.5 font-mono text-3xl font-semibold tracking-tight tabular-nums text-[#FAFAFA] sm:text-4xl">
+              {formatWeiToIDR(totalPortfolioWei)}
             </p>
           </div>
 
-          <div className="mt-5 border-t border-slate-800/80 pt-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Clickable 0xef0100... EIP-7702 Delegation Bytecode Badge */}
             <button
               type="button"
-              disabled={operationalWei === 0n}
-              onClick={() => setShowOperationalModal(true)}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500/20 px-4 py-2.5 text-xs font-semibold text-sky-200 ring-1 ring-inset ring-sky-500/40 transition hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+              onClick={handleCopyDelegation}
+              title={
+                isDelegated7702
+                  ? 'Klik untuk menyalin delegation designator EIP-7702 (0xef0100...)'
+                  : 'EOA belum terdelegasi; klik untuk menyalin alamat implementasi'
+              }
+              className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 font-mono text-[11px] transition-colors ${
+                isDelegated7702
+                  ? 'border-[#10B981]/30 bg-[#10B981]/10 text-[#10B981] hover:border-[#10B981]/60'
+                  : 'border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#F59E0B] hover:border-[#F59E0B]/60'
+              }`}
             >
-              <Send className="h-3.5 w-3.5" />
-              Kirim Operasional (Gasless)
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  isDelegated7702 ? 'bg-[#10B981]' : 'bg-[#F59E0B]'
+                }`}
+              />
+              <span>
+                {copiedDelegation
+                  ? 'Bytecode Tersalin'
+                  : isDelegated7702
+                    ? `0xef0100${ENV.contracts.merchantAccount7702.slice(2, 6)}...${ENV.contracts.merchantAccount7702.slice(-4)}`
+                    : 'EIP-7702 Belum Aktif'}
+              </span>
+              {copiedDelegation ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3 opacity-70" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={refreshAllOnChainData}
+              className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#09090B] px-3 py-1.5 font-mono text-[11px] text-[#A1A1AA] transition-colors hover:border-white/25 hover:text-[#FAFAFA]"
+            >
+              <RefreshCw className={`h-3 w-3 ${isFetching || isLoadingLogs ? 'animate-spin' : ''}`} />
+              <span>Sync RPC</span>
             </button>
           </div>
         </div>
 
-        {/* KARTU 2: Tabungan Berbunga (79,5%) */}
-        <div className="flex flex-col justify-between rounded-2xl border border-emerald-500/30 bg-slate-900/90 p-6 shadow-xl">
+        {/* Live Segmented Portfolio Composition Bar */}
+        <div className="mt-6">
+          <div className="flex h-2 w-full overflow-hidden rounded-full bg-[#18181B]">
+            {totalPortfolioNum > 0 && (
+              <>
+                <div
+                  style={{ width: `${portfolioPct.op}%` }}
+                  className="h-full bg-[#E4E4E7] transition-all duration-500"
+                />
+                <div
+                  style={{ width: `${portfolioPct.savings}%` }}
+                  className="h-full border-l border-[#111113] bg-[#10B981] transition-all duration-500"
+                />
+                <div
+                  style={{ width: `${Math.max(portfolioPct.tax, taxNum > 0 ? 1 : 0)}%` }}
+                  className="h-full border-l border-[#111113] bg-[#F59E0B] transition-all duration-500"
+                />
+              </>
+            )}
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1.5 font-mono text-[11px] tabular-nums text-[#A1A1AA]">
+            <span className="inline-flex items-center gap-2">
+              <span className="h-2 w-2 rounded-sm bg-[#E4E4E7]" />
+              Operasional {portfolioPct.op.toFixed(1)}%
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <span className="h-2 w-2 rounded-sm bg-[#10B981]" />
+              Tabungan sIDRX {portfolioPct.savings.toFixed(1)}%
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <span className="h-2 w-2 rounded-sm bg-[#F59E0B]" />
+              Escrow Pajak {portfolioPct.tax.toFixed(2)}%
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* =================================================================== */}
+      {/* BENTO ROW 2: 3 TREASURY POCKET CARDS                                */}
+      {/* =================================================================== */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {/* CARD 1: Operasional (20%) */}
+        <article className="terminal-surface-hover flex flex-col justify-between rounded-xl p-5">
           <div>
             <div className="flex items-center justify-between">
-              <span className="rounded-lg bg-emerald-500/15 p-2.5 text-emerald-400">
-                <TrendingUp className="h-5 w-5" />
+              <span className="font-mono text-[11px] uppercase tracking-wider text-[#A1A1AA]">
+                01 · Operasional Cair
               </span>
-              <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-300">
-                Alokasi 79,5% • ERC-4626
+              <span className="rounded border border-white/[0.1] bg-[#09090B] px-2 py-0.5 font-mono text-[10px] text-[#E4E4E7]">
+                20.0%
               </span>
             </div>
-            <h3 className="mt-4 text-sm font-medium text-slate-400">Tabungan Berbunga (sIDRX Vault)</h3>
-            <p className="mt-1 font-mono text-2xl font-bold text-white">{formatWeiToIDR(savingsAssetsWei)}</p>
 
-            <div className="mt-3 space-y-1.5 rounded-xl border border-emerald-500/20 bg-emerald-950/30 p-3 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-slate-400">Estimasi Yield Harian ({ENV.estimatedApyPercent}% p.a.)</span>
-                <span className="font-mono font-semibold text-emerald-300">
-                  +{formatIDR(estimatedDailyYieldIDR)}/hari
-                </span>
+            <p className="mt-3 font-mono text-2xl font-semibold tracking-tight tabular-nums text-[#FAFAFA]">
+              {formatWeiToIDR(operationalWei)}
+            </p>
+
+            <div className="mt-4 divide-y divide-white/[0.06] border-t border-white/[0.06] text-xs">
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-[#71717A]">Dompet EOA</span>
+                <span className="font-mono text-[#E4E4E7]">{shortenAddress(merchantAddress, 5)}</span>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-400">Imbal Hasil On-Chain Terealisasi</span>
-                <span className="font-mono font-semibold text-emerald-200">
-                  +{formatWeiToIDR(realizedYieldWei)}
-                </span>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-[#71717A]">Jalur Pengiriman</span>
+                <span className="font-mono text-[#A1A1AA]">EIP-2612 Gasless</span>
               </div>
-              <div className="flex items-center justify-between text-[11px] text-slate-400">
-                <span>Total Distribusi Yield Vault</span>
-                <span className="font-mono">{formatWeiToIDR(protocolTotalYieldWei)}</span>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-[#71717A]">Status Akses</span>
+                <span className="font-mono text-[#10B981]">Likuid Instan</span>
               </div>
             </div>
           </div>
 
-          <div className="mt-5 space-y-2 border-t border-slate-800/80 pt-4">
+          <div className="mt-4 pt-2">
+            <button
+              type="button"
+              disabled={operationalWei === 0n}
+              onClick={() => setShowOperationalModal(true)}
+              className="w-full rounded-lg border border-white/[0.14] bg-[#18181B] px-3.5 py-2.5 text-xs font-medium text-[#FAFAFA] transition-colors hover:border-white/30 hover:bg-[#27272A] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Kirim Operasional (Gasless)
+            </button>
+          </div>
+        </article>
+
+        {/* CARD 2: Tabungan Yield sIDRX (79.5%) */}
+        <article className="terminal-surface-hover flex flex-col justify-between rounded-xl p-5">
+          <div>
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-[#A1A1AA]">
+                02 · Tabungan Yield sIDRX
+              </span>
+              <span className="rounded border border-[#10B981]/30 bg-[#10B981]/10 px-2 py-0.5 font-mono text-[10px] text-[#10B981]">
+                79.5% · ERC-4626
+              </span>
+            </div>
+
+            <p className="mt-3 font-mono text-2xl font-semibold tracking-tight tabular-nums text-[#FAFAFA]">
+              {formatWeiToIDR(savingsAssetsWei)}
+            </p>
+
+            <div className="mt-4 divide-y divide-white/[0.06] border-t border-white/[0.06] text-xs">
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-[#71717A]">Est. Yield ({ENV.estimatedApyPercent}% p.a.)</span>
+                <span className="font-mono tabular-nums text-[#10B981]">
+                  +{formatIDR(estimatedDailyYieldIDR)}/hr
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-[#71717A]">Imbal Hasil On-Chain</span>
+                <span className="font-mono font-medium tabular-nums text-[#10B981]">
+                  +{formatWeiToIDR(realizedYieldWei)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-[#71717A]">Total Yield Vault</span>
+                <span className="font-mono tabular-nums text-[#A1A1AA]">
+                  {formatWeiToIDR(protocolTotalYieldWei)}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-4 space-y-2 pt-2">
             <button
               type="button"
               disabled={isSimulatingYield || savingsShares === 0n}
               onClick={handleSimulateYield}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-45"
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#10B981] px-3.5 py-2.5 text-xs font-semibold text-[#09090B] transition-colors hover:bg-[#34D399] disabled:cursor-not-allowed disabled:opacity-40"
             >
               {isSimulatingYield ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Menyuntikkan Yield On-Chain...
+                  <span>Menyuntikkan Yield...</span>
                 </>
               ) : (
-                <>
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Simulasikan Distribusi Yield (+Rp 5.000)
-                </>
+                <span>Simulasikan Distribusi Yield (+Rp 5.000)</span>
               )}
             </button>
 
@@ -729,187 +816,176 @@ export function VaultDashboardTab({
               type="button"
               disabled={savingsShares === 0n}
               onClick={() => setShowSavingsModal(true)}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-slate-950/70 px-4 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-950/50 disabled:cursor-not-allowed disabled:opacity-40"
+              className="w-full rounded-lg border border-white/[0.1] bg-transparent px-3.5 py-2 font-mono text-[11px] font-medium text-[#A1A1AA] transition-colors hover:border-white/25 hover:text-[#FAFAFA] disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <ArrowDownToLine className="h-3.5 w-3.5" />
-              Tarik Tabungan ({Number(formatUnits(savingsShares, 21)).toLocaleString('id-ID', { maximumFractionDigits: 2 })} sIDRX)
+              Tarik Tabungan (
+              {Number(formatUnits(savingsShares, 21)).toLocaleString('id-ID', {
+                maximumFractionDigits: 2,
+              })}{' '}
+              sIDRX)
             </button>
           </div>
-        </div>
+        </article>
 
-        {/* KARTU 3: Escrow Pajak PPh 0,5% */}
-        <div className="flex flex-col justify-between rounded-2xl border border-amber-500/30 bg-slate-900/90 p-6 shadow-xl">
+        {/* CARD 3: Escrow Pajak PPh 0.5% */}
+        <article className="terminal-surface-hover flex flex-col justify-between rounded-xl p-5">
           <div>
             <div className="flex items-center justify-between">
-              <span className="rounded-lg bg-amber-500/15 p-2.5 text-amber-400">
-                <Landmark className="h-5 w-5" />
+              <span className="font-mono text-[11px] uppercase tracking-wider text-[#A1A1AA]">
+                03 · Escrow Pajak PPh
               </span>
-              <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-300">
-                PPh Final 0,5%
+              <span className="rounded border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-2 py-0.5 font-mono text-[10px] text-[#F59E0B]">
+                0.5% · PP 55/2022
               </span>
             </div>
-            <h3 className="mt-4 text-sm font-medium text-slate-400">Escrow Pajak UMKM (Time-Lock)</h3>
-            <p className="mt-1 font-mono text-2xl font-bold text-white">{formatWeiToIDR(taxLockedWei)}</p>
 
-            <div className="mt-3 space-y-1.5 rounded-xl border border-amber-500/20 bg-amber-950/30 p-3 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-slate-400">Siklus Masa Pajak Aktif</span>
-                <span className="font-mono font-semibold text-amber-200">
-                  {hasActiveTaxCycle ? `Siklus #${nextUnsettledCycleId.toString()}` : 'Belum Ada'}
+            <p className="mt-3 font-mono text-2xl font-semibold tracking-tight tabular-nums text-[#FAFAFA]">
+              {formatWeiToIDR(taxLockedWei)}
+            </p>
+
+            <div className="mt-4 divide-y divide-white/[0.06] border-t border-white/[0.06] text-xs">
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-[#71717A]">Siklus Masa Pajak</span>
+                <span className="font-mono tabular-nums text-[#E4E4E7]">
+                  {hasActiveTaxCycle
+                    ? `#${nextUnsettledCycleId.toString()} · ${formatWeiToIDR(activeCycleAmountWei)}`
+                    : 'Belum Ada'}
                 </span>
               </div>
-              {hasActiveTaxCycle && (
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Nominal Siklus Terkunci</span>
-                  <span className="font-mono text-slate-200">{formatWeiToIDR(activeCycleAmountWei)}</span>
-                </div>
-              )}
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1 text-slate-400">
-                  <Clock className="h-3.5 w-3.5 text-amber-400" />
-                  Countdown SPT
-                </span>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-[#71717A]">Countdown SPT</span>
                 <span
-                  className={`font-mono font-semibold ${
-                    taxCountdown.isUnlocked ? 'text-emerald-300' : 'text-amber-300'
+                  className={`font-mono font-medium tabular-nums ${
+                    taxCountdown.isUnlocked ? 'text-[#10B981]' : 'text-[#F59E0B]'
                   }`}
                 >
                   {taxCountdown.label}
                 </span>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1 text-slate-400">
-                  <Lock className="h-3 w-3" />
-                  Buka Kunci (`unlockTimestamp`)
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-[#71717A]">Tanggal Buka Kunci</span>
+                <span className="font-mono tabular-nums text-[#A1A1AA]">
+                  {taxCountdown.unlockDateFormatted}
                 </span>
-                <span className="font-mono text-slate-200">{taxCountdown.unlockDateFormatted}</span>
               </div>
-              {taxClaimableWei > 0n && (
-                <div className="flex items-center justify-between text-emerald-300">
-                  <span>Siap Setor SPT Sekarang</span>
-                  <span className="font-mono font-semibold">{formatWeiToIDR(taxClaimableWei)}</span>
-                </div>
-              )}
             </div>
           </div>
 
-          <div className="mt-5 border-t border-slate-800/80 pt-4">
-            <div className="group relative">
-              <button
-                type="button"
-                disabled={!canSettleTaxNow || isWalletSigning || isWalletTxConfirming}
-                onClick={handleSettleTaxCycle}
-                title={
-                  canSettleTaxNow
-                    ? 'Cairkan dana siklus masa pajak yang telah jatuh tempo untuk pelaporan SPT'
-                    : 'Dana pajak dikunci 30 hari kalender sesuai PPh Final UMKM 0,5% (PP 55/2022) hingga jatuh tempo pelaporan SPT.'
-                }
-                className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition ${
-                  canSettleTaxNow
-                    ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
-                    : 'cursor-not-allowed border border-amber-500/25 bg-slate-950/70 text-amber-200/60'
-                }`}
-              >
-                {isWalletSigning || isWalletTxConfirming ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Memproses Settlement SPT...
-                  </>
-                ) : canSettleTaxNow ? (
-                  <>
-                    <Landmark className="h-3.5 w-3.5" />
-                    Setor / Klaim SPT (Siklus #{nextUnsettledCycleId.toString()})
-                  </>
-                ) : (
-                  <>
-                    <Lock className="h-3.5 w-3.5" />
-                    Setor / Klaim SPT (Terkunci 30 Hari)
-                  </>
-                )}
-              </button>
-
-              {!canSettleTaxNow && (
-                <div className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-400">
-                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400/80" />
-                  <span>
-                    Time-lock 30 hari menjaga cadangan PPh Final UMKM 0,5% (PP 55/2022) agar tidak
-                    terpakai sebelum jatuh tempo SPT ke{' '}
-                    <span className="font-mono text-slate-300">{shortenAddress(taxSettlementRecipient)}</span>.
-                  </span>
-                </div>
+          <div className="mt-4 pt-2">
+            <button
+              type="button"
+              disabled={!canSettleTaxNow || isWalletSigning || isWalletTxConfirming}
+              onClick={handleSettleTaxCycle}
+              title={
+                canSettleTaxNow
+                  ? 'Cairkan dana siklus masa pajak yang telah jatuh tempo untuk pelaporan SPT'
+                  : 'Terkunci 30 hari kalender sesuai PPh Final UMKM 0,5% (PP 55/2022) hingga jatuh tempo SPT.'
+              }
+              className={`flex w-full items-center justify-center gap-2 rounded-lg px-3.5 py-2.5 text-xs font-medium transition-colors ${
+                canSettleTaxNow
+                  ? 'bg-[#F59E0B] font-semibold text-[#09090B] hover:bg-amber-400'
+                  : 'cursor-not-allowed border border-white/[0.08] bg-[#09090B] text-[#71717A]'
+              }`}
+            >
+              {isWalletSigning || isWalletTxConfirming ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Memproses Settlement SPT...</span>
+                </>
+              ) : canSettleTaxNow ? (
+                <span>Setor / Klaim SPT (Siklus #{nextUnsettledCycleId.toString()})</span>
+              ) : (
+                <>
+                  <Lock className="h-3 w-3 text-[#F59E0B]/70" />
+                  <span>Setor / Klaim SPT (Terkunci 30 Hari)</span>
+                </>
               )}
-            </div>
+            </button>
+
+            {!canSettleTaxNow && (
+              <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-[#71717A]">
+                <Info className="mt-0.5 h-3 w-3 shrink-0 text-[#F59E0B]/70" />
+                <span>
+                  Cadangan PPh 0,5% terkunci 30 hari hingga SPT ke{' '}
+                  <span className="font-mono text-[#A1A1AA]">{shortenAddress(taxSettlementRecipient)}</span>.
+                </span>
+              </p>
+            )}
           </div>
-        </div>
+        </article>
       </div>
 
-      {/* Tabel Log Transaksi Pembagian Dana + Tautan BaseScan Sepolia */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl">
+      {/* =================================================================== */}
+      {/* BENTO ROW 3: FINANCIAL AUDIT LEDGER TABLE                           */}
+      {/* =================================================================== */}
+      <section className="rounded-xl border border-white/[0.08] bg-[#111113] p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-base font-semibold text-white">Log Transaksi Pembagian Dana (Auto-Split)</h3>
-            <p className="text-xs text-slate-400">
-              Riwayat real-time transaksi QRIS gasless EIP-7702 beserta verifikasi langsung di BaseScan Sepolia.
+            <p className="font-mono text-[11px] uppercase tracking-widest text-[#71717A]">
+              On-Chain Ledger
             </p>
+            <h2 className="mt-0.5 text-base font-semibold tracking-tight text-[#FAFAFA]">
+              Log Pembagian Dana Otomatis
+            </h2>
           </div>
-          <span className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1 font-mono text-xs text-slate-300">
-            {mergedTransactions.length} Transaksi
+          <span className="rounded border border-white/[0.08] bg-[#09090B] px-2.5 py-1 font-mono text-[11px] tabular-nums text-[#A1A1AA]">
+            {mergedTransactions.length} Entri
           </span>
         </div>
 
         {mergedTransactions.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-800 py-10 text-center text-sm text-slate-400">
-            Belum ada transaksi pembagian dana tercatat. Jalankan simulasi pembayaran pada tab{' '}
-            <span className="font-semibold text-emerald-400">Kasir QRIS Simulator</span>.
+          <div className="rounded-lg border border-dashed border-white/[0.08] py-10 text-center text-xs text-[#71717A]">
+            Belum ada entri ledger tercatat. Jalankan simulasi pembayaran pada tab{' '}
+            <span className="font-medium text-[#FAFAFA]">Kasir QRIS</span>.
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-xs">
+            <table className="w-full min-w-[740px] border-collapse text-xs">
               <thead>
-                <tr className="border-b border-slate-800 text-slate-400">
-                  <th className="pb-3 font-medium">Waktu / Blok</th>
-                  <th className="pb-3 font-medium">Bruto QRIS</th>
-                  <th className="pb-3 font-medium text-sky-300">Operasional (20%)</th>
-                  <th className="pb-3 font-medium text-emerald-300">Tabungan (79,5%)</th>
-                  <th className="pb-3 font-medium text-amber-300">Pajak PPh (0,5%)</th>
-                  <th className="pb-3 font-medium">Tipe</th>
-                  <th className="pb-3 text-right font-medium">BaseScan Sepolia</th>
+                <tr className="border-b border-white/[0.08] font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
+                  <th className="pb-3 text-left font-medium">Waktu / Blok</th>
+                  <th className="pb-3 text-right font-medium">Bruto QRIS</th>
+                  <th className="pb-3 text-right font-medium">Operasional (20%)</th>
+                  <th className="pb-3 text-right font-medium">Tabungan (79.5%)</th>
+                  <th className="pb-3 text-right font-medium">Pajak PPh (0.5%)</th>
+                  <th className="pb-3 pl-4 text-left font-medium">Tipe</th>
+                  <th className="pb-3 text-right font-medium">BaseScan</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/70">
+              <tbody className="divide-y divide-white/[0.06]">
                 {mergedTransactions.map((tx) => (
-                  <tr key={tx.splitTxHash} className="transition hover:bg-slate-800/40">
-                    <td className="py-3.5 font-mono text-slate-300">
+                  <tr key={tx.splitTxHash} className="transition-colors hover:bg-white/[0.02]">
+                    <td className="py-3 font-mono tabular-nums text-[#A1A1AA]">
                       {tx.timestamp.startsWith('Block')
                         ? tx.timestamp
                         : new Date(tx.timestamp).toLocaleTimeString('id-ID')}
                     </td>
-                    <td className="py-3.5 font-mono font-semibold text-white">
+                    <td className="py-3 text-right font-mono font-semibold tabular-nums text-[#FAFAFA]">
                       {formatIDR(tx.breakdown.grossIDR)}
                     </td>
-                    <td className="py-3.5 font-mono text-sky-300">
+                    <td className="py-3 text-right font-mono tabular-nums text-[#E4E4E7]">
                       {formatIDR(tx.breakdown.operationalIDR)}
                     </td>
-                    <td className="py-3.5 font-mono text-emerald-300">
+                    <td className="py-3 text-right font-mono tabular-nums text-[#10B981]">
                       {formatIDR(tx.breakdown.savingsYieldIDR)}
                     </td>
-                    <td className="py-3.5 font-mono text-amber-300">
+                    <td className="py-3 text-right font-mono tabular-nums text-[#F59E0B]">
                       {formatIDR(tx.breakdown.taxPPhIDR)}
                     </td>
-                    <td className="py-3.5">
-                      <span className="inline-flex rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
+                    <td className="py-3 pl-4">
+                      <span className="inline-flex rounded border border-white/[0.1] bg-[#09090B] px-2 py-0.5 font-mono text-[10px] text-[#A1A1AA]">
                         {tx.txType === 'eip7702' ? 'EIP-7702' : 'On-Chain'}
                       </span>
                     </td>
-                    <td className="py-3.5 text-right">
+                    <td className="py-3 text-right">
                       <a
                         href={tx.explorerUrls.splitTx}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 font-mono text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-300"
+                        className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-[#09090B] px-2 py-1 font-mono text-[11px] text-[#E4E4E7] transition-colors hover:border-white/25 hover:text-[#FAFAFA]"
                       >
-                        {shortenAddress(tx.splitTxHash, 5)}
-                        <ExternalLink className="h-3 w-3" />
+                        <span>{shortenAddress(tx.splitTxHash, 5)}</span>
+                        <ExternalLink className="h-3 w-3 text-[#71717A]" />
                       </a>
                     </td>
                   </tr>
@@ -918,43 +994,56 @@ export function VaultDashboardTab({
             </table>
           </div>
         )}
-      </div>
+      </section>
 
-      {/* ================================================================= */}
-      {/* MODAL 1: KIRIM DANA OPERASIONAL (GASLESS VIA EIP-2612 + RELAYER)  */}
-      {/* ================================================================= */}
+      {/* =================================================================== */}
+      {/* MODAL 1: KIRIM DANA OPERASIONAL (GASLESS VIA EIP-2612)              */}
+      {/* =================================================================== */}
       {showOperationalModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+          onClick={() => !isSendingOperational && setShowOperationalModal(false)}
+        >
+          <div
+            className="w-full max-w-md animate-modal-in rounded-xl border border-white/[0.12] bg-[#111113] p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between border-b border-white/[0.06] pb-4">
               <div>
-                <h3 className="text-base font-semibold text-white">Kirim Dana Operasional (Gasless)</h3>
-                <p className="text-xs text-slate-400">
-                  Belanjakan porsi 20% cair tanpa ETH gas (EIP-2612 Permit + Relayer Sponsor).
+                <p className="font-mono text-[10px] uppercase tracking-widest text-[#71717A]">
+                  EIP-2612 Permit · 0 ETH Gas
                 </p>
+                <h3 className="mt-0.5 text-base font-semibold text-[#FAFAFA]">
+                  Kirim Dana Operasional
+                </h3>
               </div>
               <button
                 type="button"
+                disabled={isSendingOperational}
                 onClick={() => setShowOperationalModal(false)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                className="rounded-md p-1 text-[#71717A] transition-colors hover:bg-white/[0.06] hover:text-[#FAFAFA]"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             <div className="mt-4 space-y-4">
-              <div className="flex items-center justify-between rounded-xl border border-sky-500/20 bg-sky-950/30 px-3.5 py-2.5 text-xs">
-                <span className="text-slate-300">Saldo Operasional Tersedia</span>
-                <span className="font-mono font-bold text-sky-300">{formatWeiToIDR(operationalWei)}</span>
+              <div className="flex items-center justify-between rounded-lg border border-white/[0.06] bg-[#09090B] px-3.5 py-2.5 text-xs">
+                <span className="text-[#A1A1AA]">Saldo Cair Tersedia</span>
+                <span className="font-mono font-semibold tabular-nums text-[#FAFAFA]">
+                  {formatWeiToIDR(operationalWei)}
+                </span>
               </div>
 
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
-                  <label className="text-xs font-medium text-slate-300">Alamat Penerima (Supplier / Off-Ramp)</label>
+                  <label className="font-mono text-[11px] uppercase tracking-wider text-[#A1A1AA]">
+                    Alamat Penerima
+                  </label>
                   <button
                     type="button"
                     onClick={() => setOpRecipient(SAMPLE_SUPPLIER_ADDRESS)}
-                    className="text-[11px] font-medium text-sky-400 hover:underline"
+                    className="font-mono text-[11px] text-[#10B981] hover:underline"
                   >
                     Isi Contoh Supplier
                   </button>
@@ -965,14 +1054,23 @@ export function VaultDashboardTab({
                   onChange={(e) => setOpRecipient(e.target.value)}
                   placeholder="0x..."
                   disabled={isSendingOperational}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-xs text-white outline-none focus:border-sky-500"
+                  className={`w-full rounded-lg border bg-[#09090B] px-3.5 py-2.5 font-mono text-xs text-[#FAFAFA] outline-none transition-colors ${
+                    opValidation.recipientError
+                      ? 'border-rose-500/60 focus:border-rose-500'
+                      : 'border-white/[0.1] focus:border-white/30'
+                  }`}
                 />
+                {opValidation.recipientError && (
+                  <p className="mt-1 text-[11px] text-rose-400">{opValidation.recipientError}</p>
+                )}
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-300">Nominal Pengiriman (IDR)</label>
+                <label className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-[#A1A1AA]">
+                  Nominal Pengiriman (IDR)
+                </label>
                 <div className="relative">
-                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400">
+                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-sm text-[#71717A]">
                     Rp
                   </span>
                   <input
@@ -983,22 +1081,29 @@ export function VaultDashboardTab({
                     onChange={(e) => setOpAmountInput(e.target.value)}
                     placeholder="10000"
                     disabled={isSendingOperational}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pl-10 pr-3.5 font-mono text-sm font-semibold text-white outline-none focus:border-sky-500"
+                    className={`w-full rounded-lg border bg-[#09090B] py-2.5 pl-10 pr-3.5 font-mono text-sm font-semibold tabular-nums text-[#FAFAFA] outline-none transition-colors ${
+                      opValidation.amountError
+                        ? 'border-rose-500/60 focus:border-rose-500'
+                        : 'border-white/[0.1] focus:border-white/30'
+                    }`}
                   />
                 </div>
-                <div className="mt-2 flex gap-2">
+                {opValidation.amountError && (
+                  <p className="mt-1 text-[11px] text-rose-400">{opValidation.amountError}</p>
+                )}
+
+                <div className="mt-2 grid grid-cols-3 gap-1.5">
                   {[0.25, 0.5, 1].map((pct) => {
-                    const maxNum = Number(formatUnits(operationalWei, 18));
-                    const val = Math.floor(maxNum * pct);
+                    const val = Math.floor(operationalNum * pct);
                     return (
                       <button
                         key={pct}
                         type="button"
-                        disabled={isSendingOperational || maxNum <= 0}
-                        onClick={() => setOpAmountInput(String(val > 0 ? val : maxNum))}
-                        className="flex-1 rounded-lg border border-slate-700 bg-slate-800 py-1 text-xs font-medium text-slate-300 hover:border-sky-500 hover:text-white"
+                        disabled={isSendingOperational || operationalNum <= 0}
+                        onClick={() => setOpAmountInput(String(val > 0 ? val : operationalNum))}
+                        className="rounded-md border border-white/[0.08] bg-[#09090B] py-1.5 font-mono text-[11px] text-[#A1A1AA] transition-colors hover:border-white/25 hover:text-[#FAFAFA]"
                       >
-                        {pct === 1 ? 'Maks (100%)' : `${pct * 100}%`}
+                        {pct === 1 ? '100% Maks' : `${pct * 100}%`}
                       </button>
                     );
                   })}
@@ -1007,20 +1112,17 @@ export function VaultDashboardTab({
 
               <button
                 type="button"
-                disabled={isSendingOperational}
+                disabled={isSendingOperational || !opValidation.isValid}
                 onClick={handleSubmitOperationalTransfer}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-3 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#FAFAFA] px-4 py-3 text-xs font-semibold text-[#09090B] transition-colors hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {isSendingOperational ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Mengirim via Relayer Gasless...
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Mengirim via Relayer...</span>
                   </>
                 ) : (
-                  <>
-                    <Send className="h-4 w-4" />
-                    Konfirmasi Kirim Operasional (Rp 0 Gas)
-                  </>
+                  <span>Konfirmasi Kirim Operasional (Rp 0 Gas)</span>
                 )}
               </button>
             </div>
@@ -1028,58 +1130,70 @@ export function VaultDashboardTab({
         </div>
       )}
 
-      {/* ================================================================= */}
-      {/* MODAL 2: TARIK TABUNGAN BERBUNGA (ERC-4626 WITHDRAW / REDEEM)     */}
-      {/* ================================================================= */}
+      {/* =================================================================== */}
+      {/* MODAL 2: TARIK TABUNGAN ERC-4626 (sIDRX WITHDRAW / REDEEM)          */}
+      {/* =================================================================== */}
       {showSavingsModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+          onClick={() => !isWalletSigning && setShowSavingsModal(false)}
+        >
+          <div
+            className="w-full max-w-md animate-modal-in rounded-xl border border-white/[0.12] bg-[#111113] p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between border-b border-white/[0.06] pb-4">
               <div>
-                <h3 className="text-base font-semibold text-white">Tarik Tabungan ERC-4626 (`sIDRX`)</h3>
-                <p className="text-xs text-slate-400">
-                  Cairkan pokok tabungan 79,5% beserta seluruh imbal hasil yield on-chain.
+                <p className="font-mono text-[10px] uppercase tracking-widest text-[#10B981]">
+                  ERC-4626 Non-Custodial Vault
                 </p>
+                <h3 className="mt-0.5 text-base font-semibold text-[#FAFAFA]">
+                  Tarik Tabungan (`sIDRX`)
+                </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowSavingsModal(false)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                className="rounded-md p-1 text-[#71717A] transition-colors hover:bg-white/[0.06] hover:text-[#FAFAFA]"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             <div className="mt-4 space-y-4">
-              <div className="space-y-1.5 rounded-xl border border-emerald-500/20 bg-emerald-950/30 p-3.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Kepemilikan Shares Vault (`sIDRX`)</span>
-                  <span className="font-mono font-semibold text-emerald-200">
+              <div className="divide-y divide-white/[0.06] rounded-lg border border-white/[0.06] bg-[#09090B] px-3.5 text-xs">
+                <div className="flex items-center justify-between py-2.5">
+                  <span className="text-[#71717A]">Saldo Shares</span>
+                  <span className="font-mono tabular-nums text-[#E4E4E7]">
                     {Number(formatUnits(savingsShares, 21)).toLocaleString('id-ID', {
                       maximumFractionDigits: 4,
                     })}{' '}
                     sIDRX
                   </span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Nilai Aset Cair (`convertToAssets`)</span>
-                  <span className="font-mono font-bold text-white">{formatWeiToIDR(savingsAssetsWei)}</span>
+                <div className="flex items-center justify-between py-2.5">
+                  <span className="text-[#71717A]">Nilai Aset Cair</span>
+                  <span className="font-mono font-semibold tabular-nums text-[#FAFAFA]">
+                    {formatWeiToIDR(savingsAssetsWei)}
+                  </span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Yield Terealisasi dalam Shares</span>
-                  <span className="font-mono text-emerald-300">+{formatWeiToIDR(realizedYieldWei)}</span>
+                <div className="flex items-center justify-between py-2.5">
+                  <span className="text-[#71717A]">Yield Terealisasi</span>
+                  <span className="font-mono tabular-nums text-[#10B981]">
+                    +{formatWeiToIDR(realizedYieldWei)}
+                  </span>
                 </div>
               </div>
 
-              {/* Pilihan Mode Withdraw vs Redeem */}
-              <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950 p-1">
+              {/* Segmented Mode Control */}
+              <div className="grid grid-cols-2 rounded-lg border border-white/[0.08] bg-[#09090B] p-1">
                 <button
                   type="button"
                   onClick={() => setSavingsWithdrawMode('redeem')}
-                  className={`rounded-lg py-2 text-xs font-semibold transition ${
+                  className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
                     savingsWithdrawMode === 'redeem'
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'text-slate-400 hover:text-white'
+                      ? 'bg-[#FAFAFA] text-[#09090B]'
+                      : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
                   }`}
                 >
                   Redeem 100% Shares
@@ -1087,23 +1201,23 @@ export function VaultDashboardTab({
                 <button
                   type="button"
                   onClick={() => setSavingsWithdrawMode('withdraw')}
-                  className={`rounded-lg py-2 text-xs font-semibold transition ${
+                  className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
                     savingsWithdrawMode === 'withdraw'
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'text-slate-400 hover:text-white'
+                      ? 'bg-[#FAFAFA] text-[#09090B]'
+                      : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
                   }`}
                 >
-                  Withdraw Nominal IDR
+                  Withdraw Nominal
                 </button>
               </div>
 
               {savingsWithdrawMode === 'withdraw' && (
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                    Nominal Penarikan Tabungan (IDR)
+                  <label className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-[#A1A1AA]">
+                    Nominal Penarikan (IDR)
                   </label>
                   <div className="relative">
-                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400">
+                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-sm text-[#71717A]">
                       Rp
                     </span>
                     <input
@@ -1113,41 +1227,48 @@ export function VaultDashboardTab({
                       value={savingsWithdrawInput}
                       onChange={(e) => setSavingsWithdrawInput(e.target.value)}
                       placeholder="50000"
-                      className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pl-10 pr-3.5 font-mono text-sm font-semibold text-white outline-none focus:border-emerald-500"
+                      className={`w-full rounded-lg border bg-[#09090B] py-2.5 pl-10 pr-3.5 font-mono text-sm font-semibold tabular-nums text-[#FAFAFA] outline-none transition-colors ${
+                        savingsValidation.error
+                          ? 'border-rose-500/60 focus:border-rose-500'
+                          : 'border-white/[0.1] focus:border-[#10B981]'
+                      }`}
                     />
                   </div>
+                  {savingsValidation.error && (
+                    <p className="mt-1 text-[11px] text-rose-400">{savingsValidation.error}</p>
+                  )}
                 </div>
               )}
 
               {!isConnectedAsMerchant ? (
-                <div className="rounded-xl border border-amber-500/30 bg-amber-950/30 p-3.5 text-xs text-amber-200">
-                  <p className="font-semibold">Akses Non-Kustodial Pemilik EOA</p>
-                  <p className="mt-1 text-amber-200/80">
-                    Relayer tidak diizinkan menyentuh shares `sIDRX` merchant. Hubungkan dompet{' '}
-                    <span className="font-mono text-white">{shortenAddress(merchantAddress, 6)}</span> pada
-                    header untuk menandatangani fungsi ERC-4626{' '}
-                    <code className="font-mono">{savingsWithdrawMode}()</code> langsung di Base Sepolia.
+                <div className="rounded-lg border border-[#F59E0B]/30 bg-[#F59E0B]/[0.08] p-3.5 text-xs">
+                  <p className="font-semibold text-[#F59E0B]">Akses Eksklusif Pemilik EOA</p>
+                  <p className="mt-1 leading-relaxed text-[#A1A1AA]">
+                    Relayer tidak berwenang menarik shares `sIDRX` merchant. Hubungkan dompet{' '}
+                    <span className="font-mono text-[#FAFAFA]">{shortenAddress(merchantAddress, 6)}</span>{' '}
+                    pada bar atas untuk menandatangani{' '}
+                    <code className="font-mono text-[#FAFAFA]">{savingsWithdrawMode}()</code> langsung di
+                    Base Sepolia.
                   </p>
                 </div>
               ) : (
                 <button
                   type="button"
-                  disabled={isWalletSigning || isWalletTxConfirming}
+                  disabled={isWalletSigning || isWalletTxConfirming || !savingsValidation.isValid}
                   onClick={handleWalletSavingsWithdraw}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#10B981] px-4 py-3 text-xs font-semibold text-[#09090B] transition-colors hover:bg-[#34D399] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {isWalletSigning || isWalletTxConfirming ? (
                     <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Menunggu Konfirmasi Base Sepolia...
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Menunggu Konfirmasi Base Sepolia...</span>
                     </>
                   ) : (
-                    <>
-                      <ArrowDownToLine className="h-4 w-4" />
+                    <span>
                       {savingsWithdrawMode === 'redeem'
                         ? `Redeem Semua (${formatWeiToIDR(savingsAssetsWei)})`
                         : 'Eksekusi Withdraw ERC-4626'}
-                    </>
+                    </span>
                   )}
                 </button>
               )}

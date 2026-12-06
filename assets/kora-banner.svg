@@ -1,0 +1,185 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 280" width="1200" height="280" role="img" aria-label="Kora PayFi Protocol — Programmable QRIS Settlement and EIP-7702 Treasury on Base Sepolia">
+  <defs>
+    <pattern id="bp-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#18181B" stroke-width="1"/>
+    </pattern>
+    <pattern id="bp-grid-major" width="120" height="120" patternUnits="userSpaceOnUse">
+      <path d="M 120 0 L 0 0 0 120" fill="none" stroke="#222227" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="fade-right" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#09090B" stop-opacity="0"/>
+      <stop offset="55%" stop-color="#09090B" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#09090B" stop-opacity="0.65"/>
+    </linearGradient>
+    <linearGradient id="rail-emerald" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.15"/>
+      <stop offset="50%" stop-color="#10B981" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0.25"/>
+    </linearGradient>
+    <linearGradient id="rail-zinc" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#E4E4E7" stop-opacity="0.1"/>
+      <stop offset="50%" stop-color="#E4E4E7" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#E4E4E7" stop-opacity="0.2"/>
+    </linearGradient>
+    <linearGradient id="rail-amber" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.12"/>
+      <stop offset="50%" stop-color="#F59E0B" stop-opacity="0.8"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.2"/>
+    </linearGradient>
+    <filter id="soft-glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="2.5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <!-- Animated liquidity paths -->
+    <path id="banner-path-opex" d="M 730 140 C 815 140, 840 76, 940 76 L 1126 76"/>
+    <path id="banner-path-yield" d="M 730 140 L 1126 140"/>
+    <path id="banner-path-tax" d="M 730 140 C 815 140, 840 204, 940 204 L 1126 204"/>
+  </defs>
+
+  <style>
+    .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .sans { font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+    @keyframes dashFlow {
+      from { stroke-dashoffset: 48; }
+      to { stroke-dashoffset: 0; }
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+    .flow-dashed {
+      stroke-dasharray: 4 8;
+      animation: dashFlow 1.8s linear infinite;
+    }
+    .pulse-live {
+      animation: pulseDot 2s ease-in-out infinite;
+    }
+  </style>
+
+  <!-- Canvas Background -->
+  <rect width="1200" height="280" fill="#09090B"/>
+  <rect width="1200" height="280" fill="url(#bp-grid)"/>
+  <rect width="1200" height="280" fill="url(#bp-grid-major)"/>
+  <rect width="1200" height="280" fill="url(#fade-right)"/>
+
+  <!-- Outer Hairline Blueprint Frame -->
+  <rect x="16" y="16" width="1168" height="248" rx="8" fill="none" stroke="#27272A" stroke-width="1"/>
+
+  <!-- Technical Registration Crosshairs -->
+  <g stroke="#3F3F46" stroke-width="1">
+    <path d="M 32 32 H 42 M 37 27 V 37"/>
+    <path d="M 1158 32 H 1168 M 1163 27 V 37"/>
+    <path d="M 32 248 H 42 M 37 243 V 253"/>
+    <path d="M 1158 248 H 1168 M 1163 243 V 253"/>
+  </g>
+
+  <!-- Left Section: Swiss Financial Terminal Typography -->
+  <g transform="translate(56, 52)">
+    <!-- Status Pill -->
+    <rect x="0" y="0" width="292" height="26" rx="4" fill="#111113" stroke="#27272A" stroke-width="1"/>
+    <circle cx="15" cy="13" r="3.5" fill="#10B981" class="pulse-live"/>
+    <circle cx="15" cy="13" r="7" fill="none" stroke="#10B981" stroke-width="1" opacity="0.4">
+      <animate attributeName="r" values="3.5;8.5;3.5" dur="2.4s" repeatCount="indefinite"/>
+      <animate attributeName="opacity" values="0.65;0;0.65" dur="2.4s" repeatCount="indefinite"/>
+    </circle>
+    <text x="28" y="17" fill="#A1A1AA" font-size="10.5" letter-spacing="1.2" class="mono">BASE SEPOLIA • EIP-7702 ACTIVE</text>
+
+    <!-- Monolith Brand Title -->
+    <text x="0" y="76" fill="#FAFAFA" font-size="38" font-weight="700" letter-spacing="2.2" class="mono">KORA // PAYFI PROTOCOL</text>
+    <text x="2" y="106" fill="#A1A1AA" font-size="14" font-weight="400" class="sans">Programmable QRIS-to-IDRX Settlement, Gasless Smart Treasury &amp; Auto-Tax Escrow</text>
+
+    <!-- Technical Spec Telemetry Strip -->
+    <g transform="translate(0, 134)">
+      <rect x="0" y="0" width="132" height="36" rx="4" fill="#111113" stroke="#27272A" stroke-width="1"/>
+      <text x="10" y="14" fill="#71717A" font-size="9" letter-spacing="0.8" class="mono">STANDARD</text>
+      <text x="10" y="28" fill="#FAFAFA" font-size="11.5" font-weight="600" class="mono">EIP-7702 / 7201</text>
+
+      <rect x="142" y="0" width="132" height="36" rx="4" fill="#111113" stroke="#27272A" stroke-width="1"/>
+      <text x="152" y="14" fill="#71717A" font-size="9" letter-spacing="0.8" class="mono">YIELD VAULT</text>
+      <text x="152" y="28" fill="#10B981" font-size="11.5" font-weight="600" class="mono">ERC-4626 sIDRX</text>
+
+      <rect x="284" y="0" width="136" height="36" rx="4" fill="#111113" stroke="#27272A" stroke-width="1"/>
+      <text x="294" y="14" fill="#71717A" font-size="9" letter-spacing="0.8" class="mono">COMPLIANCE</text>
+      <text x="294" y="28" fill="#F59E0B" font-size="11.5" font-weight="600" class="mono">PPh 0.5% · 30D</text>
+
+      <rect x="430" y="0" width="114" height="36" rx="4" fill="#111113" stroke="#27272A" stroke-width="1"/>
+      <text x="440" y="14" fill="#71717A" font-size="9" letter-spacing="0.8" class="mono">MERCHANT GAS</text>
+      <text x="440" y="28" fill="#FAFAFA" font-size="11.5" font-weight="600" class="mono">0.000 ETH</text>
+    </g>
+  </g>
+
+  <!-- Vertical Hairline Divider -->
+  <line x1="652" y1="36" x2="652" y2="244" stroke="#27272A" stroke-width="1" stroke-dasharray="3 4"/>
+
+  <!-- Right Section: Live Atomic Liquidity Routing Schematic -->
+  <g>
+    <!-- Origin Node: Delegated EOA -->
+    <rect x="676" y="114" width="54" height="52" rx="6" fill="#111113" stroke="#3F3F46" stroke-width="1.2"/>
+    <text x="703" y="137" text-anchor="middle" fill="#FAFAFA" font-size="10.5" font-weight="700" class="mono">EOA</text>
+    <text x="703" y="152" text-anchor="middle" fill="#10B981" font-size="8.5" class="mono">0xef01</text>
+
+    <!-- Conduit Tracks -->
+    <use href="#banner-path-opex" fill="none" stroke="#27272A" stroke-width="2"/>
+    <use href="#banner-path-opex" fill="none" stroke="url(#rail-zinc)" stroke-width="1.2" class="flow-dashed"/>
+
+    <use href="#banner-path-yield" fill="none" stroke="#27272A" stroke-width="3"/>
+    <use href="#banner-path-yield" fill="none" stroke="url(#rail-emerald)" stroke-width="1.6" class="flow-dashed"/>
+
+    <use href="#banner-path-tax" fill="none" stroke="#27272A" stroke-width="1.5"/>
+    <use href="#banner-path-tax" fill="none" stroke="url(#rail-amber)" stroke-width="1.2" class="flow-dashed"/>
+
+    <!-- Animated Flow Particles (Pure SMIL) -->
+    <!-- OpEx 20.0% -->
+    <circle r="3" fill="#FAFAFA" filter="url(#soft-glow)">
+      <animateMotion dur="2.6s" repeatCount="indefinite" rotate="auto">
+        <mpath href="#banner-path-opex"/>
+      </animateMotion>
+    </circle>
+
+    <!-- Yield 79.5% (higher throughput stream) -->
+    <circle r="3.6" fill="#10B981" filter="url(#soft-glow)">
+      <animateMotion dur="1.8s" begin="0s" repeatCount="indefinite">
+        <mpath href="#banner-path-yield"/>
+      </animateMotion>
+    </circle>
+    <circle r="3.2" fill="#34D399" filter="url(#soft-glow)">
+      <animateMotion dur="1.8s" begin="0.6s" repeatCount="indefinite">
+        <mpath href="#banner-path-yield"/>
+      </animateMotion>
+    </circle>
+    <circle r="2.8" fill="#10B981" filter="url(#soft-glow)">
+      <animateMotion dur="1.8s" begin="1.2s" repeatCount="indefinite">
+        <mpath href="#banner-path-yield"/>
+      </animateMotion>
+    </circle>
+
+    <!-- Tax 0.5% -->
+    <circle r="2.8" fill="#F59E0B" filter="url(#soft-glow)">
+      <animateMotion dur="3.4s" begin="0.3s" repeatCount="indefinite">
+        <mpath href="#banner-path-tax"/>
+      </animateMotion>
+    </circle>
+
+    <!-- Destination Terminal Endpoints -->
+    <!-- OpEx -->
+    <rect x="976" y="56" width="176" height="40" rx="5" fill="#111113" stroke="#27272A" stroke-width="1"/>
+    <rect x="976" y="56" width="3" height="40" rx="1.5" fill="#E4E4E7"/>
+    <text x="990" y="72" fill="#FAFAFA" font-size="11" font-weight="600" class="mono">20.0% OPEX</text>
+    <text x="990" y="87" fill="#71717A" font-size="9.5" class="mono">Liquid EOA · EIP-2612</text>
+
+    <!-- Yield -->
+    <rect x="976" y="120" width="176" height="40" rx="5" fill="#111113" stroke="#10B981" stroke-opacity="0.45" stroke-width="1"/>
+    <rect x="976" y="120" width="3" height="40" rx="1.5" fill="#10B981"/>
+    <text x="990" y="136" fill="#10B981" font-size="11" font-weight="600" class="mono">79.5% YIELD</text>
+    <text x="990" y="151" fill="#A1A1AA" font-size="9.5" class="mono">ERC-4626 sIDRX Vault</text>
+
+    <!-- Tax -->
+    <rect x="976" y="184" width="176" height="40" rx="5" fill="#111113" stroke="#F59E0B" stroke-opacity="0.4" stroke-width="1"/>
+    <rect x="976" y="184" width="3" height="40" rx="1.5" fill="#F59E0B"/>
+    <text x="990" y="200" fill="#F59E0B" font-size="11" font-weight="600" class="mono">0.5% PPh TAX</text>
+    <text x="990" y="215" fill="#71717A" font-size="9.5" class="mono">30-Day Rolling Escrow</text>
+  </g>
+</svg>

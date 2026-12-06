@@ -1,210 +1,153 @@
-# Meris Protocol (Kora-PayFi)
+<p align="center">
+  <img src="./assets/kora-banner.svg" alt="Kora-PayFi Protocol Banner" width="100%" />
+</p>
 
-> **Programmable QRIS-to-Stablecoin Settlement, Gasless On-Chain Treasury & Automated UMKM Tax Escrow powered by EIP-7702, ERC-7201, and ERC-4626 on Base Sepolia.**
+# Kora-PayFi (`meris-protocol`)
 
-[![Solidity](https://img.shields.io/badge/Solidity-0.8.28-363636?logo=solidity)](https://soliditylang.org/)
-[![EVM](https://img.shields.io/badge/EVM-Prague%20(EIP--7702)-627EEA?logo=ethereum)](https://eips.ethereum.org/EIPS/eip-7702)
-[![Network](https://img.shields.io/badge/Base%20Sepolia-Chain%2084532-0052FF)](https://sepolia.basescan.org/)
-[![OpenZeppelin](https://img.shields.io/badge/OpenZeppelin-v5.x-4E5EE4)](https://docs.openzeppelin.com/contracts/5.x/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+**Programmable QRIS-to-IDRX settlement, EIP-7702 gasless merchant treasury routing, ERC-4626 yield generation, and 30-day PPh Final UMKM tax escrow on Base Sepolia.**
 
-**Meris Protocol** (*Kora-PayFi*) is a non-custodial PayFi and programmable on-chain banking stack built for Indonesian Micro, Small, and Medium Enterprises (**MSMEs / UMKM**). Leveraging post-Pectra **EIP-7702 EOA code delegation**, Meris upgrades any merchant's standard Externally Owned Account (EOA) into an automated treasury account—eliminating wallet migration friction and requiring **0 ETH** on the merchant's wallet for QRIS settlement, automated fund splitting, and operational spending.
+`Solidity 0.8.28` · `EVM Prague (EIP-7702 / EIP-1153)` · `OpenZeppelin v5.x` · `Base Sepolia (Chain ID 84532)`
 
 ---
 
-## Problem & PayFi Solution
+## Specification Overview
 
-Millions of Indonesian UMKM merchants accept digital payments via **QRIS**, yet face three persistent treasury failures:
-1. **Cash-Flow Commingling:** Daily working capital, net profits, and tax obligations land in a single flat balance, leading to accidental overspending.
-2. **Idle Treasury Capital:** Retained business profits sit unproductive between settlement cycles instead of accruing yield.
-3. **Monthly Tax Compliance Friction (PP 55/2022):** Under Indonesia's **PPh Final UMKM (0.5% of gross revenue)** regime, merchants must manually track and set aside monthly tax reserves for SPT filing.
+Indonesian Micro, Small, and Medium Enterprises (UMKM) accepting QRIS payments routinely commingle operational liquidity, retained earnings, and statutory monthly tax liabilities (**PPh Final UMKM 0.5%** under **PP 55/2022**) inside a single flat balance.
 
-**Meris Protocol** enforces disciplined financial hygiene at the smart contract layer. Every time an incoming **IDRX** (Indonesian Rupiah stablecoin) QRIS settlement arrives at a merchant's EOA, a gas-sponsoring **EIP-7702 Relayer** atomically splits the funds into three purpose-built pockets in **one single transaction**:
+**Kora-PayFi** enforces deterministic treasury segregation directly on a merchant's Externally Owned Account (EOA) using post-Pectra **EIP-7702 code delegation** (`0xef0100 || implementation`). Merchants retain their existing EOA keypair, require **0 ETH** for settlement or operational spending, and receive atomic 3-way fund routing on every incoming `IDRX` payment:
 
-| Treasury Pocket | Allocation | Basis Points | Destination | Financial Purpose |
+| Pocket | Allocation | Basis Points | Settlement Target | Mechanism |
 | :--- | :---: | :---: | :--- | :--- |
-| **Operational Liquidity** | **20.0%** | `2,000 bps` | Merchant EOA (`MockIDRX`) | Liquid working capital spendable gaslessly via EIP-2612 Permit |
-| **Yield-Bearing Savings** | **79.5%** | `7,950 bps` | `IDRXSavingsVault` (**ERC-4626**) | Auto-compounding `sIDRX` shares backed by treasury yield |
-| **UMKM Tax Escrow** | **0.5%** | `50 bps` | `TaxEscrowVault` | 30-day rolling time-locked reserve for monthly SPT PPh Final filing |
+| **Operational Liquidity** | `20.0%` | `2000` | Merchant EOA (`MockIDRX`) | Retained liquid in EOA; spendable gaslessly via EIP-2612 `permit` |
+| **Yield-Bearing Savings** | `79.5%` | `7950` | `IDRXSavingsVault` (ERC-4626) | Mints `sIDRX` shares to EOA; accrues on-chain yield via `distributeYield` |
+| **Tax Escrow Reserve** | `0.5%` | `50` | `TaxEscrowVault` | Locked in rolling 30-day `TaxCycle` cohorts for monthly SPT filing |
 
 ---
 
 ## System Architecture
 
-### End-to-End Execution Flow (Mermaid)
+<p align="center">
+  <img src="./assets/kora-architecture-flow.svg" alt="Kora-PayFi Atomic EIP-7702 Architecture Flow" width="100%" />
+</p>
 
-```mermaid
-flowchart TD
-    A["Customer Pays Dynamic QRIS<br/>(Frontend POS Terminal)"] -->|"POST /api/qris/simulate-payment"| B["Gasless Relayer Service<br/>(Node.js + Express + Viem)"]
-    B -->|"1. simulateQRISSettlement()"| C["MockIDRX (ERC-20 + EIP-2612)<br/>18 Decimals"]
-    C -->|"Mints IDRX to EOA"| D["Merchant EOA (0 ETH)<br/>Code: 0xef0100 || MerchantAccount7702"]
-    B -->|"2. EIP-7702 Type 0x04 Tx<br/>signAuthorization + executeAutoSplit()"| D
+### Execution Lifecycle
 
-    subgraph S["ERC-7201 Namespaced Storage (Slot 0xed08...9700)"]
-        D
-    end
-
-    D -->|"20.0% (2000 bps)<br/>Retained Liquid"| E["Operational Balance<br/>Gasless Spend via EIP-2612 Permit"]
-    D -->|"79.5% (7950 bps)<br/>ERC-4626 deposit()"| F["IDRXSavingsVault (sIDRX)<br/>_decimalsOffset() = 3 + distributeYield()"]
-    D -->|"0.5% (50 bps)<br/>accrueTax()"| G["TaxEscrowVault<br/>Rolling 30-Day TaxCycle Time-Lock"]
-
-    F -->|"sIDRX Shares Minted"| D
-    G -->|"Unlocks >= 30 Days<br/>settleTax()"| H["Merchant / Designated SPT Wallet"]
-```
-
-### Protocol Mechanics Summary (ASCII)
-
-```text
-  [QRIS POS Frontend] ──(1) POST /api/qris/simulate-payment──► [Viem EIP-7702 Relayer]
-         │                                                           │   (Sponsors 100% Gas)
-         │ (Live Wagmi Multicall & Event Logs)                       ├──(2) Mint MockIDRX
-         ▼                                                           └──(3) Type 0x04 EIP-7702 Tx
-  [Base Sepolia (84532)] ◄───────────────────────────────────────────────────┐
-         │                                                                   ▼
-         │   ┌───────────────────────────────────────────────────────────────────────┐
-         │   │  Merchant EOA (Delegation Designator: 0xef0100 + MerchantAccount7702) │
-         │   │  • Zero Root Storage Pollution (ERC-7201 Slot: 0xed081287...56ce9700) │
-         │   │  • Stateless Reentrancy Guard (EIP-1153 TSTORE/TLOAD)                 │
-         │   │  • Session Key (authorizedRelayer) -> ONLY executeAutoSplit()         │
-         │   │  • Owner Exclusive (onlyOwner)     -> withdrawOperational/ownership   │
-         │   └───────────────┬──────────────────────┬────────────────────┬───────────┘
-         │                   │ 20.0%                │ 79.5%              │ 0.5%
-         │                   ▼                      ▼                    ▼
-         │          Liquid EOA IDRX       IDRXSavingsVault        TaxEscrowVault
-         │       (Gasless EIP-2612)     (ERC-4626 sIDRX Yield)   (30-Day SPT Lock)
-```
+1. **Ingress (`MockIDRX.simulateQRISSettlement`):** The relayer mints 18-decimal `MockIDRX` directly to the merchant EOA with a `keccak256` QRIS reference ID.
+2. **Gasless EIP-7702 Execution (`type: 0x04`):**
+   - On first payment for an uninitialized EOA, the relayer submits a Type `0x04` transaction carrying the merchant's signed `authorizationList` and EIP-712 `SessionKeyAuthorization` to call `initializeAndAutoSplitWithSig`.
+   - On subsequent settlements, the relayer invokes `executeAutoSplit(amount)` under its scoped `authorizedRelayer` session key while sponsoring 100% of Base Sepolia gas.
+3. **Atomic Accounting:** Using `Math.mulDiv`, `MerchantAccount7702` computes `taxAmount` (`50 bps`), `savingsAmount` (`7950 bps`), and retains `amount - taxAmount - savingsAmount` (exact `2000 bps` plus at most `2 wei` rounding dust) in the EOA. Both transient approvals return to `0` at transaction end.
+4. **Gasless Operational Spend (`EIP-2612`):** To pay suppliers from the 20% operational balance without holding ETH—and without weakening `onlyOwner` on `MerchantAccount7702`—the merchant signs an exact-value `Permit` on `MockIDRX`, which the relayer settles via `permit` + `transferFrom`.
 
 ---
 
-## Deployed Contracts — Base Sepolia (Chain ID `84532`)
+## Deployed Contracts — Base Sepolia (`84532`)
 
-All core protocol contracts are live on **Base Sepolia** (source of truth: [`broadcast/DeployBaseSepolia.s.sol/84532/run-latest.json`](./broadcast/DeployBaseSepolia.s.sol/84532/run-latest.json)):
+All addresses below are EIP-55 checksummed from [`broadcast/DeployBaseSepolia.s.sol/84532/run-latest.json`](./broadcast/DeployBaseSepolia.s.sol/84532/run-latest.json).
 
-| Contract | Role | Base Sepolia Address | BaseScan Explorer |
+| Contract | Purpose | Base Sepolia Address | Explorer |
 | :--- | :--- | :--- | :--- |
-| **`MockIDRX`** | 18-decimal Rupiah stablecoin (`ERC20`, `ERC20Burnable`, `ERC20Permit`) | `0xDB42d9b0e3F17e14D7a39945FE672FC7E1c6Bdad` | [View Contract](https://sepolia.basescan.org/address/0xDB42d9b0e3F17e14D7a39945FE672FC7E1c6Bdad) |
-| **`TaxEscrowVault`** | 0.5% PPh Final UMKM escrow with anti-griefing 30-day rolling `TaxCycle` | `0x27789A2f6eC79dd69E3c8D53C2466E14BFfdCC93` | [View Contract](https://sepolia.basescan.org/address/0x27789A2f6eC79dd69E3c8D53C2466E14BFfdCC93) |
-| **`IDRXSavingsVault`** | ERC-4626 tokenized yield vault (`sIDRX`) with `_decimalsOffset() = 3` | `0xB6C43d664560206011Eaaddf49d351Fd49e6A0dA` | [View Contract](https://sepolia.basescan.org/address/0xB6C43d664560206011Eaaddf49d351Fd49e6A0dA) |
-| **`MerchantAccount7702`** | EIP-7702 singleton delegate with ERC-7201 storage & Session Key guard | `0x527336E72F31840Af45ab3bddfD7d3958Bf5758F` | [View Contract](https://sepolia.basescan.org/address/0x527336E72F31840Af45ab3bddfD7d3958Bf5758F) |
-| **Protocol Admin / Strategist** | Initial `DEFAULT_ADMIN_ROLE` & `STRATEGIST_ROLE` deployer address | `0x86B6346984F6f9380A94BC0D2C006044649f2077` | [View Address](https://sepolia.basescan.org/address/0x86B6346984F6f9380A94BC0D2C006044649f2077) |
-
-- **ERC-7201 Storage Namespace:** `kora.payfi.storage.MerchantAccount7702`
-- **Verified Storage Slot:** `0xed0812872645e01d391aa6fbcdfef7861fc3becde81892489a6722f356ce9700`
+| `MockIDRX` | 18-decimal ERC-20 + ERC-20Burnable + EIP-2612 Permit | `0xDB42d9b0e3F17e14D7a39945FE672FC7E1c6Bdad` | [BaseScan](https://sepolia.basescan.org/address/0xDB42d9b0e3F17e14D7a39945FE672FC7E1c6Bdad) |
+| `TaxEscrowVault` | 0.5% PPh Final escrow with 30-day rolling `TaxCycle` lock | `0x27789A2f6eC79dd69E3c8D53C2466E14BFfdCC93` | [BaseScan](https://sepolia.basescan.org/address/0x27789A2f6eC79dd69E3c8D53C2466E14BFfdCC93) |
+| `IDRXSavingsVault` | ERC-4626 vault (`sIDRX`, `_decimalsOffset() = 3`) | `0xB6C43d664560206011Eaaddf49d351Fd49e6A0dA` | [BaseScan](https://sepolia.basescan.org/address/0xB6C43d664560206011Eaaddf49d351Fd49e6A0dA) |
+| `MerchantAccount7702` | EIP-7702 singleton implementation (`ERC-7201` isolated) | `0x527336E72F31840Af45ab3bddfD7d3958Bf5758F` | [BaseScan](https://sepolia.basescan.org/address/0x527336E72F31840Af45ab3bddfD7d3958Bf5758F) |
+| Deployer / Strategist | Initial `DEFAULT_ADMIN_ROLE` & `STRATEGIST_ROLE` | `0x86B6346984F6f9380A94BC0D2C006044649f2077` | [BaseScan](https://sepolia.basescan.org/address/0x86B6346984F6f9380A94BC0D2C006044649f2077) |
 
 ---
 
-## Security & Audit Engineering Highlights
+## Security Model & Audit Invariants
 
-- **Zero Root-Slot Storage Collisions (ERC-7201 + EIP-1153):** Because EIP-7702 EOAs can re-delegate across wallet implementations over time, `MerchantAccount7702` writes **zero variables to slots `0..N`**. All persistent state lives in its ERC-7201 namespace, reentrancy protection uses OpenZeppelin v5 `ReentrancyGuardTransient` (`TSTORE`/`TLOAD`), and EIP-712 domain separators are computed statelessly.
-- **Strict Session Key Least-Privilege Separation:** The `authorizedRelayer` role is strictly scoped to `executeAutoSplit(uint256)` (interacting solely with immutable protocol vaults). Attempts by the relayer to call `withdrawOperational`, `withdrawNativeETH`, `transferOwnership`, or `setAuthorizedRelayer` deterministically revert with `UnauthorizedNotOwner`.
-- **Non-Custodial Gasless Operational Spend (EIP-2612 Permit):** Spending the 20% operational pocket without ETH does **not** relax `onlyOwner` on `MerchantAccount7702`. Instead, the merchant signs an exact-value EIP-2612 `Permit` on `MockIDRX`, which the relayer sponsors via `permit()` + `transferFrom()`.
-- **Anti Lock-Reset DoS in `TaxEscrowVault`:** Rather than overwriting a single global `unlockTimestamp` on every daily QRIS sale (which would cause perpetual lock-reset DoS), tax deposits accrue into discrete 30-day `TaxCycle` cohorts.
-- **ERC-4626 Inflation Attack Mitigation & Non-Custodial Pause:** `MockIDRX` uses `18` decimals and `IDRXSavingsVault` overrides `_decimalsOffset() = 3` (virtual shares) to eliminate first-depositor donation attacks with 0-wei rounding loss. Emergency `pause()` halts new deposits while keeping `withdraw`/`redeem` open.
-- **EIP-7702 EOA Compatibility:** Implements `receive() external payable` and `ERC721`/`ERC1155` receiver hooks so delegated merchant EOAs never revert on incoming native ETH or KYB NFTs/SBTs.
+| Invariant | Implementation Detail |
+| :--- | :--- |
+| **ERC-7201 Storage Isolation** | All persistent EOA state resides at slot `0xed0812872645e01d391aa6fbcdfef7861fc3becde81892489a6722f356ce9700` (`kora.payfi.storage.MerchantAccount7702`). Root slots `0..N` remain untouched (`0x0`), preventing storage collision when an EOA re-delegates across wallet implementations. |
+| **Stateless Reentrancy & EIP-712** | Uses OpenZeppelin v5 `ReentrancyGuardTransient` (`TSTORE`/`TLOAD`, EIP-1153) and computes the EIP-712 domain separator dynamically against `address(this)` and `block.chainid` with zero persistent storage footprint. |
+| **Session Key Privilege Boundary** | `authorizedRelayer` can exclusively invoke `executeAutoSplit`. Any attempt to call `withdrawOperational`, `withdrawNativeETH`, `transferOwnership`, `setAuthorizedRelayer`, or `revokeRelayer` reverts with `UnauthorizedNotOwner`. |
+| **Anti Lock-Reset DoS (`TaxEscrowVault`)** | Daily QRIS inflows accumulate inside the active 30-day `TaxCycle` without extending its `unlockTimestamp`. Once matured (`block.timestamp >= unlockTimestamp`), prior-month tax remains immediately claimable while new sales roll into `cycleId + 1`. |
+| **ERC-4626 Inflation Protection** | `MockIDRX` uses `18` decimals to prevent micro-yield truncation, and `IDRXSavingsVault` overrides `_decimalsOffset() = 3` (virtual shares) for 0-wei rounding loss on first deposit. Emergency `pause()` halts deposits while leaving `withdraw`/`redeem` non-custodially open. |
+| **Strict Value Conservation** | Fuzz-tested across 1,000 runs (`200 wei` to `1e30 wei`): `taxLocked + vaultAssets + liquidOperational == grossAmount` with zero value leakage and zero residual ERC-20 allowances. |
 
 ---
 
-## Repository Structure
+## Relayer REST API (`/relayer`)
+
+| Method | Endpoint | Request Payload | Action |
+| :---: | :--- | :--- | :--- |
+| `GET` | `/api/health` | — | Relayer ETH gas balance, RPC status, demo merchant address, and contract registry |
+| `GET` | `/api/qris/transactions` | `?merchant=0x...` | Session log of gasless auto-split transactions |
+| `POST` | `/api/qris/simulate-payment` | `{ merchantAddress, amountIDR }` | Mints `MockIDRX` and broadcasts EIP-7702 `executeAutoSplit` (`20% / 79.5% / 0.5%`) |
+| `POST` | `/api/vault/simulate-yield` | `{ yieldAmountIDR? }` | Injects yield (`default: 5000` IDRX) via `distributeYield` (or direct vault mint fallback) to raise `sIDRX` exchange rate |
+| `POST` | `/api/merchant/withdraw-operational` | `{ merchantAddress, toAddress, amountIDR }` | Executes gasless operational spend via EIP-2612 `permit` + `transferFrom` sponsored by relayer |
+
+---
+
+## Repository Layout
 
 ```text
 meris-protocol/
-├── src/                        # Solidity 0.8.28 smart contracts (EVM: prague)
+├── assets/
+│   ├── kora-banner.svg                 # Native SMIL/CSS animated repository header
+│   └── kora-architecture-flow.svg      # Native SMIL/CSS animated EIP-7702 flow schematic
+├── src/                                # Solidity 0.8.28 core contracts
 │   ├── MockIDRX.sol
 │   ├── TaxEscrowVault.sol
 │   ├── IDRXSavingsVault.sol
 │   └── MerchantAccount7702.sol
 ├── test/
-│   └── EIP7702MerchantSplit.t.sol   # Unit, EIP-7702 cheatcodes, security & fuzz tests
+│   └── EIP7702MerchantSplit.t.sol      # vm.signDelegation / vm.attachDelegation + fuzz tests
 ├── script/
-│   └── DeployBaseSepolia.s.sol      # Orchestrated Base Sepolia deployment script
-├── relayer/                    # Node.js + Express + TypeScript + Viem EIP-7702 Relayer
-│   └── src/
-│       ├── index.ts            # REST API endpoints
-│       ├── eip7702Service.ts   # EIP-7702 AutoSplit, Yield Simulator & EIP-2612 Spend
-│       ├── abis.ts
-│       └── config.ts
-├── frontend/                   # React + Vite + Tailwind CSS + Wagmi + Viem Dashboard
-│   └── src/
-│       ├── App.tsx
-│       ├── components/
-│       │   ├── QrisCashierTab.tsx    # Tab 1: Dynamic QRIS POS Simulator
-│       │   └── VaultDashboardTab.tsx # Tab 2: Live 3-Pocket Treasury + Interactive Modals
-│       └── config/
+│   └── DeployBaseSepolia.s.sol         # Deterministic Base Sepolia deployment script
+├── relayer/                            # Node.js + Express + TypeScript + Viem EIP-7702 service
+├── frontend/                           # React + Vite + Tailwind CSS + Wagmi + Viem terminal UI
 └── foundry.toml
 ```
 
 ---
 
-## Relayer REST API Reference (`/relayer`)
-
-| Endpoint | Method | Description |
-| :--- | :---: | :--- |
-| `/api/health` | `GET` | Returns Base Sepolia RPC status, relayer ETH gas balance, demo merchant address, and active contract addresses |
-| `/api/qris/transactions?merchant=0x...` | `GET` | Returns recent auto-split transactions processed by the relayer |
-| `/api/qris/simulate-payment` | `POST` | `{ merchantAddress, amountIDR }` — Mints `MockIDRX` and executes gasless EIP-7702 `executeAutoSplit` (`0.5% / 20% / 79.5%`) |
-| `/api/vault/simulate-yield` | `POST` | `{ yieldAmountIDR? }` (default `5000`) — Injects on-chain yield into `IDRXSavingsVault` (`distributeYield` / direct vault mint) so `sIDRX` share value rises live |
-| `/api/merchant/withdraw-operational` | `POST` | `{ merchantAddress, toAddress, amountIDR }` — Sponsors gasless transfer of liquid operational `MockIDRX` via EIP-2612 Permit |
-
----
-
-## Local Installation & Quickstart
+## Local Verification & Execution
 
 ### Prerequisites
-- [Foundry](https://book.getfoundry.sh/getting-started/installation) (latest build supporting `solc 0.8.28` and `evm_version = "prague"`)
-- [Node.js](https://nodejs.org/) `v20+` and `npm`
-- Base Sepolia testnet ETH on the **Relayer** wallet (Merchant EOA requires **0 ETH**)
 
-### 1. Clone & Run Smart Contract Test Suite (Foundry)
+- **Foundry** (`solc 0.8.28`, `evm_version = "prague"`)
+- **Node.js** `>= 20` and `npm`
+- Base Sepolia ETH on the **Relayer** account (Merchant EOA requires `0 ETH`)
+
+### 1. Smart Contract Tests (Foundry)
 
 ```bash
 git clone https://github.com/nalatif7114/meris-protocol.git
 cd meris-protocol
-
-# Install Foundry dependencies (forge-std & OpenZeppelin Contracts v5.x)
 forge install
-
-# Run full unit, EIP-7702 delegation, security access-control, and 1,000-run fuzz tests
 forge test -vvv
 ```
 
-### 2. Configure & Start the Backend Relayer (`/relayer`)
+### 2. Backend Relayer (`/relayer`)
 
 ```bash
 cd relayer
 cp .env.example .env
-# Edit .env: set RELAYER_PRIVATE_KEY (funded with Base Sepolia ETH),
-# optional DEMO_MERCHANT_PRIVATE_KEY (0 ETH allowed), and deployed contract addresses.
+# Populate RELAYER_PRIVATE_KEY, optional DEMO_MERCHANT_PRIVATE_KEY, and Base Sepolia contract addresses
 
 npm install
 npm run typecheck
 npm run dev
-# Relayer listening on http://localhost:4000
+# Listening on http://localhost:4000
 ```
 
-### 3. Configure & Start the Frontend Dashboard (`/frontend`)
-
-Open a second terminal:
+### 3. Frontend Terminal (`/frontend`)
 
 ```bash
 cd frontend
 cp .env.example .env
-# Edit .env: set the deployed Base Sepolia contract addresses and VITE_DEMO_MERCHANT_ADDRESS.
+# Populate Base Sepolia contract addresses and VITE_DEMO_MERCHANT_ADDRESS
 
 npm install
 npm run typecheck
 npm run dev
-# Dashboard available at http://localhost:5173
+# Serving at http://localhost:5173
 ```
-
-### 4. Interactive Demo Walkthrough
-1. **Tab 1 — Kasir QRIS Simulator:** Enter a Rupiah amount (e.g., `Rp 150.000`), inspect the dynamic EMVCo QR code, and click **"Simulasikan Pelanggan Bayar"**. The Relayer mints `MockIDRX` and broadcasts a gasless **EIP-7702 (`type: 0x04`)** transaction on Base Sepolia.
-2. **Tab 2 — Brankas Keuangan UMKM (Real-Time):**
-   - **Operational (20%):** Click **"Kirim Operasional (Gasless)"** to pay any supplier address with Rp 0 gas via EIP-2612 Permit.
-   - **Yield Savings (79.5%):** Click **"Simulasikan Distribusi Yield (+Rp 5.000)"** to inject real on-chain yield into `IDRXSavingsVault` and watch realized yield & redeemable `sIDRX` assets update live, or click **"Tarik Tabungan"** to execute ERC-4626 `redeem`/`withdraw`.
-   - **Tax Escrow (0.5%):** Inspect the active `TaxCycle`, live 30-day SPT countdown, and **"Setor / Klaim SPT"** lock/settlement status.
 
 ---
 
 ## License
 
-Licensed under the [MIT License](./LICENSE).
+[MIT](./LICENSE)

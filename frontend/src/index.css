@@ -3,9 +3,55 @@
 @tailwind utilities;
 
 @layer base {
+  html,
   body {
-    background-image: radial-gradient(circle at top right, rgba(16, 185, 129, 0.08), transparent 40%),
-      radial-gradient(circle at bottom left, rgba(59, 130, 246, 0.08), transparent 40%);
-    min-height: 100vh;
+    background-color: #09090b;
+    color: #fafafa;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  /* Subtle dark monochrome scrollbars */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #09090b;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #27272a;
+    border-radius: 3px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3f3f46;
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .terminal-surface {
+    background-color: #111113;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .terminal-surface-hover {
+    background-color: #111113;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    transition: border-color 180ms ease, background-color 180ms ease;
+  }
+
+  .terminal-surface-hover:hover {
+    border-color: rgba(255, 255, 255, 0.2);
+  }
+
+  /* Perforated physical receipt divider */
+  .receipt-perforation {
+    background-image: linear-gradient(to right, #d4d4d8 50%, transparent 50%);
+    background-position: center;
+    background-size: 10px 1px;
+    background-repeat: repeat-x;
   }
 }

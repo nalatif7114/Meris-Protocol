@@ -2,15 +2,7 @@ import { useEffect, useState } from 'react';
 import { useAccount, useConnect, useDisconnect, useSwitchChain } from 'wagmi';
 import { baseSepolia } from 'wagmi/chains';
 import { isAddress, type Address } from 'viem';
-import {
-  Activity,
-  ExternalLink,
-  Landmark,
-  LogOut,
-  QrCode,
-  Radio,
-  Wallet,
-} from 'lucide-react';
+import { Check, Copy, ExternalLink, LogOut, Pencil, X } from 'lucide-react';
 import { QrisCashierTab } from './components/QrisCashierTab';
 import { VaultDashboardTab } from './components/VaultDashboardTab';
 import { ENV, getBaseScanAddressUrl, isConfiguredAddress } from './config/wagmi';
@@ -30,6 +22,8 @@ export default function App() {
   const [customMerchantInput, setCustomMerchantInput] = useState<string>(
     isConfiguredAddress(ENV.demoMerchantAddress) ? ENV.demoMerchantAddress : ''
   );
+  const [isEditingMerchant, setIsEditingMerchant] = useState(false);
+  const [copiedMerchant, setCopiedMerchant] = useState(false);
   const [sessionTransactions, setSessionTransactions] = useState<SplitTransactionItem[]>([]);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
@@ -82,56 +76,148 @@ export default function App() {
     setRefreshTrigger((n) => n + 1);
   }
 
+  async function handleCopyMerchant() {
+    if (!isConfiguredAddress(activeMerchantAddress)) return;
+    try {
+      await navigator.clipboard.writeText(activeMerchantAddress);
+      setCopiedMerchant(true);
+      setTimeout(() => setCopiedMerchant(false), 1600);
+    } catch {
+      // Clipboard API tidak tersedia
+    }
+  }
+
   const wrongNetwork = isConnected && chainId !== baseSepolia.id;
+  const relayerOnline = relayerHealth?.status === 'ok';
 
   return (
-    <div className="min-h-screen pb-14">
-      {/* Header Navigasi */}
-      <header className="sticky top-0 z-20 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
+    <div className="min-h-screen bg-[#09090B] text-[#FAFAFA]">
+      {/* Minimalist 56px Top Command Bar */}
+      <header className="sticky top-0 z-30 h-14 border-b border-white/[0.08] bg-[#09090B]/90 backdrop-blur-md">
+        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+          {/* Left: Brand Identity */}
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-sky-500 font-black text-slate-950 shadow-lg shadow-emerald-500/20">
+            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-[#FAFAFA] font-mono text-xs font-bold tracking-tighter text-[#09090B]">
               K
             </div>
-            <div>
-              <h1 className="text-lg font-bold tracking-tight text-white">Kora-PayFi</h1>
-              <p className="text-xs text-slate-400">Programmable QRIS & Auto-Tax Escrow • Base Sepolia</p>
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-sm font-semibold tracking-wider text-[#FAFAFA]">
+                KORA
+              </span>
+              <span className="hidden rounded border border-white/[0.08] bg-[#111113] px-1.5 py-0.5 font-mono text-[10px] tracking-wider text-[#71717A] sm:inline-block">
+                BASE SEPOLIA · 84532
+              </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* Status Relayer */}
-            <div
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-                relayerHealth?.status === 'ok'
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                  : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+          {/* Center: Clean Segmented Control Tabs (Desktop) */}
+          <nav
+            aria-label="Navigasi Utama"
+            className="hidden items-center rounded-lg border border-white/[0.08] bg-[#111113] p-0.5 md:flex"
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab('cashier')}
+              className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                activeTab === 'cashier'
+                  ? 'bg-[#FAFAFA] text-[#09090B]'
+                  : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
               }`}
             >
-              <Radio className="h-3.5 w-3.5" />
-              {relayerHealth?.status === 'ok'
-                ? `Relayer Online (${Number(relayerHealth.relayerBalanceETH).toFixed(4)} ETH)`
-                : 'Relayer Offline'}
+              Kasir QRIS
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('vault')}
+              className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                activeTab === 'vault'
+                  ? 'bg-[#FAFAFA] text-[#09090B]'
+                  : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
+              }`}
+            >
+              Brankas Treasury
+            </button>
+          </nav>
+
+          {/* Right: Live Relayer Pulse, Compact Merchant EOA Selector, Wallet */}
+          <div className="flex items-center gap-2">
+            {/* Live Pulse Relayer Telemetry */}
+            <div
+              title={
+                relayerOnline && relayerHealth
+                  ? `Relayer: ${relayerHealth.relayerAddress}`
+                  : 'Backend Relayer tidak terjangkau'
+              }
+              className="hidden items-center gap-2 rounded-md border border-white/[0.08] bg-[#111113] px-2.5 py-1.5 font-mono text-[11px] tabular-nums lg:flex"
+            >
+              <span className="relative flex h-2 w-2">
+                {relayerOnline && (
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#10B981] opacity-60" />
+                )}
+                <span
+                  className={`relative inline-flex h-2 w-2 rounded-full ${
+                    relayerOnline ? 'bg-[#10B981]' : 'bg-rose-500'
+                  }`}
+                />
+              </span>
+              <span className={relayerOnline ? 'text-[#A1A1AA]' : 'text-rose-400'}>
+                {relayerOnline && relayerHealth
+                  ? `${Number(relayerHealth.relayerBalanceETH).toFixed(4)} ETH`
+                  : 'Relayer Offline'}
+              </span>
+            </div>
+
+            {/* Compact Monospace Merchant EOA Pill + One-Click Copy + Inline Edit */}
+            <div className="flex items-center rounded-md border border-white/[0.08] bg-[#111113] text-[11px]">
+              <span className="hidden border-r border-white/[0.06] px-2 py-1.5 font-mono text-[10px] uppercase tracking-wider text-[#71717A] sm:inline-block">
+                EOA
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyMerchant}
+                title="Salin alamat EOA Merchant"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 font-mono tabular-nums text-[#E4E4E7] transition-colors hover:text-[#FAFAFA]"
+              >
+                <span>
+                  {isConfiguredAddress(activeMerchantAddress)
+                    ? shortenAddress(activeMerchantAddress, 4)
+                    : 'Set EOA'}
+                </span>
+                {copiedMerchant ? (
+                  <Check className="h-3 w-3 text-[#10B981]" />
+                ) : (
+                  <Copy className="h-3 w-3 text-[#71717A]" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsEditingMerchant((v) => !v)}
+                title="Ubah alamat EOA Merchant aktif"
+                className="border-l border-white/[0.06] px-2 py-1.5 text-[#71717A] transition-colors hover:text-[#FAFAFA]"
+              >
+                {isEditingMerchant ? <X className="h-3 w-3" /> : <Pencil className="h-3 w-3" />}
+              </button>
             </div>
 
             {wrongNetwork && (
               <button
                 type="button"
                 onClick={() => switchChain({ chainId: baseSepolia.id })}
-                className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+                className="rounded-md border border-[#F59E0B]/40 bg-[#F59E0B]/10 px-2.5 py-1.5 text-xs font-medium text-[#F59E0B] transition-colors hover:bg-[#F59E0B]/20"
               >
-                Pindah ke Base Sepolia
+                Base Sepolia
               </button>
             )}
 
             {isConnected && connectedAddress ? (
-              <div className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs">
-                <span className="font-mono text-slate-200">{shortenAddress(connectedAddress)}</span>
+              <div className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#111113] px-2.5 py-1.5 font-mono text-[11px] text-[#E4E4E7]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#10B981]" />
+                <span className="hidden sm:inline">{shortenAddress(connectedAddress, 4)}</span>
                 <button
                   type="button"
                   onClick={() => disconnect()}
                   title="Putuskan Dompet"
-                  className="text-slate-400 transition hover:text-rose-400"
+                  className="ml-0.5 text-[#71717A] transition-colors hover:text-rose-400"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                 </button>
@@ -141,76 +227,79 @@ export default function App() {
                 type="button"
                 disabled={isConnecting || connectors.length === 0}
                 onClick={() => connect({ connector: connectors[0] })}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:border-emerald-500/50 hover:bg-slate-700"
+                className="rounded-md border border-white/[0.12] bg-[#18181B] px-3 py-1.5 text-xs font-medium text-[#FAFAFA] transition-colors hover:border-white/25 hover:bg-[#27272A] disabled:opacity-50"
               >
-                <Wallet className="h-3.5 w-3.5 text-emerald-400" />
-                {isConnecting ? 'Menghubungkan...' : 'Hubungkan Dompet'}
+                {isConnecting ? 'Menghubungkan...' : 'Hubungkan'}
               </button>
             )}
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 pt-6 sm:px-6">
-        {/* Bar Pemilihan Alamat EOA Merchant Aktif */}
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-          <div className="flex flex-1 flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
-              <Activity className="h-4 w-4 text-emerald-400" />
-              EOA Merchant Aktif:
-            </span>
-            <input
-              type="text"
-              value={customMerchantInput}
-              onChange={(e) => setCustomMerchantInput(e.target.value.trim())}
-              placeholder="0x... (Alamat Demo Merchant EOA)"
-              className="min-w-[260px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-200 outline-none focus:border-emerald-500"
-            />
+      {/* Expandable Inline Merchant EOA Switcher Strip */}
+      {isEditingMerchant && (
+        <div className="border-b border-white/[0.08] bg-[#111113]">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+            <div className="flex flex-1 items-center gap-2.5">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
+                Target EOA Merchant
+              </span>
+              <input
+                type="text"
+                value={customMerchantInput}
+                onChange={(e) => setCustomMerchantInput(e.target.value.trim())}
+                placeholder="0x... (Alamat EOA Merchant Base Sepolia)"
+                className="min-w-[240px] flex-1 rounded-md border border-white/[0.1] bg-[#09090B] px-3 py-1.5 font-mono text-xs text-[#FAFAFA] outline-none transition-colors focus:border-white/30"
+              />
+            </div>
+            <div className="flex items-center gap-3">
+              {isConfiguredAddress(activeMerchantAddress) && (
+                <a
+                  href={getBaseScanAddressUrl(activeMerchantAddress)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-mono text-[11px] text-[#A1A1AA] transition-colors hover:text-[#FAFAFA]"
+                >
+                  BaseScan
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsEditingMerchant(false)}
+                className="rounded-md border border-white/[0.1] px-2.5 py-1 text-xs text-[#A1A1AA] hover:border-white/20 hover:text-[#FAFAFA]"
+              >
+                Selesai
+              </button>
+            </div>
           </div>
-
-          {isConfiguredAddress(activeMerchantAddress) && (
-            <a
-              href={getBaseScanAddressUrl(activeMerchantAddress)}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-xs font-medium text-sky-400 hover:underline"
-            >
-              Inspeksi EOA di BaseScan
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          )}
         </div>
+      )}
 
-        {/* Navigasi 2 Tab Utama */}
-        <div className="mb-6 flex gap-2 rounded-xl border border-slate-800 bg-slate-900/80 p-1.5">
+      <main className="mx-auto max-w-6xl px-4 pb-16 pt-6 sm:px-6">
+        {/* Mobile Segmented Control Tabs */}
+        <div className="mb-5 grid grid-cols-2 rounded-lg border border-white/[0.08] bg-[#111113] p-1 md:hidden">
           <button
             type="button"
             onClick={() => setActiveTab('cashier')}
-            className={`flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-3 text-sm font-semibold transition ${
-              activeTab === 'cashier'
-                ? 'bg-emerald-500 text-slate-950 shadow-md'
-                : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+            className={`rounded-md py-2 text-xs font-medium transition-colors ${
+              activeTab === 'cashier' ? 'bg-[#FAFAFA] text-[#09090B]' : 'text-[#A1A1AA]'
             }`}
           >
-            <QrCode className="h-4 w-4" />
-            Tab 1: Kasir QRIS Simulator
+            Kasir QRIS
           </button>
-
           <button
             type="button"
             onClick={() => setActiveTab('vault')}
-            className={`flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-3 text-sm font-semibold transition ${
-              activeTab === 'vault'
-                ? 'bg-emerald-500 text-slate-950 shadow-md'
-                : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+            className={`rounded-md py-2 text-xs font-medium transition-colors ${
+              activeTab === 'vault' ? 'bg-[#FAFAFA] text-[#09090B]' : 'text-[#A1A1AA]'
             }`}
           >
-            <Landmark className="h-4 w-4" />
-            Tab 2: Brankas Keuangan UMKM (Real-Time)
+            Brankas Treasury
           </button>
         </div>
 
-        {/* Konten Tab Aktif */}
+        {/* Active View */}
         {activeTab === 'cashier' ? (
           <QrisCashierTab
             merchantAddress={activeMerchantAddress}
