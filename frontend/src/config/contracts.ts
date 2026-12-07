@@ -21,7 +21,11 @@ export interface VerifiedContractItem {
   explorerUrl: string | null;
 }
 
-export function getResolvedContracts(dynamicCreditLine?: Address | null) {
+export function getResolvedContracts(
+  dynamicCreditLine?: Address | null,
+  dynamicSwapRouter?: Address | null,
+  dynamicMockUsdc?: Address | null
+) {
   const mockIdrx = isConfiguredAddress(ENV.contracts.mockIdrx)
     ? ENV.contracts.mockIdrx
     : VERIFIED_BASE_SEPOLIA_DEFAULTS.mockIdrx;
@@ -44,24 +48,42 @@ export function getResolvedContracts(dynamicCreditLine?: Address | null) {
       ? dynamicCreditLine
       : null;
 
+  const koraSwapRouter = isConfiguredAddress(ENV.contracts.koraSwapRouter)
+    ? ENV.contracts.koraSwapRouter
+    : isConfiguredAddress(dynamicSwapRouter)
+      ? dynamicSwapRouter
+      : null;
+
+  const mockUsdc = isConfiguredAddress(ENV.contracts.mockUsdc)
+    ? ENV.contracts.mockUsdc
+    : isConfiguredAddress(dynamicMockUsdc)
+      ? dynamicMockUsdc
+      : null;
+
   return {
     mockIdrx,
     taxEscrowVault,
     idrxSavingsVault,
     merchantAccount7702,
     merchantCreditLine,
+    koraSwapRouter,
+    mockUsdc,
   };
 }
 
-export function getVerifiedContractRegistry(dynamicCreditLine?: Address | null): VerifiedContractItem[] {
-  const resolved = getResolvedContracts(dynamicCreditLine);
+export function getVerifiedContractRegistry(
+  dynamicCreditLine?: Address | null,
+  dynamicSwapRouter?: Address | null,
+  dynamicMockUsdc?: Address | null
+): VerifiedContractItem[] {
+  const resolved = getResolvedContracts(dynamicCreditLine, dynamicSwapRouter, dynamicMockUsdc);
 
   const items: VerifiedContractItem[] = [
     {
       id: 'merchant-7702',
       name: 'MerchantAccount7702',
       standard: 'EIP-7702 · ERC-7201 · EIP-1153',
-      role: 'Singleton delegasi EOA, split atomik 3 kantong, OpEx Auto-Sweep & Credit Telemetry',
+      role: 'Singleton delegasi EOA self-service, split atomik 3 kantong, OpEx Auto-Sweep & Credit Telemetry',
       address: resolved.merchantAccount7702,
       explorerUrl: getBaseScanAddressUrl(resolved.merchantAccount7702),
     },
@@ -99,6 +121,28 @@ export function getVerifiedContractRegistry(dynamicCreditLine?: Address | null):
       role: 'Pool modal kerja tanpa agunan fisik dengan cicilan otomatis 15% per QRIS',
       address: resolved.merchantCreditLine,
       explorerUrl: getBaseScanAddressUrl(resolved.merchantCreditLine),
+    });
+  }
+
+  if (resolved.koraSwapRouter) {
+    items.push({
+      id: 'swap-router',
+      name: 'KoraSwapRouter',
+      standard: 'Atomic FX · EIP-1153',
+      role: 'Router konversi deterministik USDC -> IDRX + settlement langsung ke brankas EIP-7702',
+      address: resolved.koraSwapRouter,
+      explorerUrl: getBaseScanAddressUrl(resolved.koraSwapRouter),
+    });
+  }
+
+  if (resolved.mockUsdc) {
+    items.push({
+      id: 'mock-usdc',
+      name: 'MockUSDC',
+      standard: 'ERC-20 (6 Dec) · EIP-2612',
+      role: 'Stablecoin USD 6 desimal untuk simulasi pembayaran QRIS turis internasional',
+      address: resolved.mockUsdc,
+      explorerUrl: getBaseScanAddressUrl(resolved.mockUsdc),
     });
   }
 

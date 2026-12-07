@@ -46,6 +46,8 @@ export const config = {
     idrxSavingsVault: requireAddress('IDRX_SAVINGS_VAULT_ADDRESS'),
     merchantAccount7702: requireAddress('MERCHANT_ACCOUNT_7702_ADDRESS'),
     merchantCreditLine: optionalAddress('MERCHANT_CREDIT_LINE_ADDRESS'),
+    mockUsdc: optionalAddress('MOCK_USDC_ADDRESS'),
+    koraSwapRouter: optionalAddress('KORA_SWAP_ROUTER_ADDRESS'),
   },
   explorerBaseUrl: 'https://sepolia.basescan.org',
 } as const;

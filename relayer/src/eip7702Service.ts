@@ -6,21 +6,27 @@ import {
   formatUnits,
   http,
   keccak256,
+  maxUint256,
   parseSignature,
   parseUnits,
   toHex,
   zeroAddress,
   type Address,
   type Hex,
+  type SignedAuthorization,
 } from 'viem';
-import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
+import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { baseSepolia } from 'viem/chains';
+import { recoverAuthorizationAddress } from 'viem/utils';
 import {
   ERC20_PERMIT_TYPES,
   IDRX_SAVINGS_VAULT_ABI,
+  KORA_SWAP_ROUTER_ABI,
   MERCHANT_ACCOUNT_7702_ABI,
   MERCHANT_CREDIT_LINE_ABI,
+  MERCHANT_ONBOARDING_TYPES,
   MOCK_IDRX_ABI,
+  MOCK_USDC_ABI,
   SESSION_AUTHORIZATION_TYPES,
   SWEEP_CONFIGURATION_TYPES,
 } from './abis.js';
@@ -43,11 +49,23 @@ export interface SplitBreakdown {
   };
 }
 
+export interface CrossCurrencyDetails {
+  paymentCurrency: 'USDC';
+  amountUSDC: string;
+  exchangeRateIDR: string;
+  grossIDRXOut: string;
+  minIdrxOut: string;
+  routerAddress: Address;
+  usdcTokenAddress: Address;
+}
+
 export interface QrisSimulationRecord {
   id: string;
   qrisReferenceId: Hex;
   merchantAddress: Address;
   relayerAddress: Address;
+  paymentCurrency?: 'IDRX' | 'USDC';
+  crossCurrency?: CrossCurrencyDetails;
   mintTxHash: Hex;
   splitTxHash: Hex;
   txType: 'eip7702' | 'eip1559';
@@ -56,6 +74,31 @@ export interface QrisSimulationRecord {
     splitTx: string;
   };
   breakdown: SplitBreakdown;
+  timestamp: string;
+}
+
+export interface ClientSignedAuthorizationInput {
+  address?: Address;
+  contractAddress?: Address;
+  chainId: number;
+  nonce: number;
+  r: Hex;
+  s: Hex;
+  v?: number | bigint;
+  yParity?: number;
+}
+
+export interface MerchantOnboardResult {
+  merchantAddress: Address;
+  ownerAddress: Address;
+  label: string;
+  mode: 'signed' | 'burner' | 'wallet-linked';
+  isDelegated: boolean;
+  delegationDesignator: string;
+  txHash: Hex | null;
+  txType: 'eip7702' | 'already-delegated';
+  gasSponsoredBy: Address;
+  explorerUrl: string | null;
   timestamp: string;
 }
 
@@ -118,6 +161,15 @@ export const demoMerchantAccount: PrivateKeyAccount | undefined = config.demoMer
   ? privateKeyToAccount(config.demoMerchantPrivateKey)
   : undefined;
 
+const managedMerchantAccounts = new Map<string, PrivateKeyAccount>();
+if (demoMerchantAccount) {
+  managedMerchantAccounts.set(demoMerchantAccount.address.toLowerCase(), demoMerchantAccount);
+}
+
+function getManagedMerchantSigner(merchantAddress: Address): PrivateKeyAccount | undefined {
+  return managedMerchantAccounts.get(merchantAddress.toLowerCase());
+}
+
 export const publicClient = createPublicClient({
   chain: baseSepolia,
   transport: http(config.rpcUrl),
@@ -166,6 +218,69 @@ export async function resolveCreditLineAddress(): Promise<{
   }
 }
 
+/**
+ * STAGE 7: Menemukan alamat `KoraSwapRouter`, `MockUSDC`, dan kurs konversi live
+ * baik dari `.env` maupun dari fungsi `activeSwapRouter()` pada `MerchantAccount7702`.
+ */
+export async function resolveStage7Addresses(): Promise<{
+  supportsStage7: boolean;
+  swapRouterAddress: Address | null;
+  mockUsdcAddress: Address | null;
+  exchangeRateIDR: string;
+}> {
+  let swapRouterAddress: Address | null = config.contracts.koraSwapRouter ?? null;
+  let supportsStage7 = false;
+
+  try {
+    const onChainRouter = await publicClient.readContract({
+      address: config.contracts.merchantAccount7702,
+      abi: MERCHANT_ACCOUNT_7702_ABI,
+      functionName: 'activeSwapRouter',
+    });
+    supportsStage7 = true;
+    if (!swapRouterAddress && onChainRouter.toLowerCase() !== zeroAddress) {
+      swapRouterAddress = onChainRouter;
+    }
+  } catch {
+    supportsStage7 = Boolean(swapRouterAddress);
+  }
+
+  let mockUsdcAddress: Address | null = config.contracts.mockUsdc ?? null;
+  let exchangeRateIDR = '16000';
+
+  if (swapRouterAddress) {
+    try {
+      const [routerUsdc, rateWei] = await Promise.all([
+        publicClient.readContract({
+          address: swapRouterAddress,
+          abi: KORA_SWAP_ROUTER_ABI,
+          functionName: 'USDC',
+        }),
+        publicClient.readContract({
+          address: swapRouterAddress,
+          abi: KORA_SWAP_ROUTER_ABI,
+          functionName: 'exchangeRateIdrxPerUsdc',
+        }),
+      ]);
+      if (!mockUsdcAddress && routerUsdc.toLowerCase() !== zeroAddress) {
+        mockUsdcAddress = routerUsdc;
+      }
+      if (rateWei > 0n) {
+        exchangeRateIDR = formatUnits(rateWei, 18);
+      }
+    } catch {
+      // Gunakan fallback apabila RPC sementara sibuk
+    }
+  }
+
+  return {
+    supportsStage7,
+    swapRouterAddress,
+    mockUsdcAddress,
+    exchangeRateIDR,
+  };
+}
+
 export function getRecentSimulations(merchantAddress?: Address): QrisSimulationRecord[] {
   if (!merchantAddress) return simulationHistory.slice(0, 50);
   const target = merchantAddress.toLowerCase();
@@ -189,27 +304,15 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
       throw new Error('Nominal terlalu kecil; minimum 200 wei IDRX agar potongan PPh 0,5% >= 1 wei.');
     }
 
-    const { supportsStage5 } = await resolveCreditLineAddress();
+    const [{ supportsStage5 }, { supportsStage7 }] = await Promise.all([
+      resolveCreditLineAddress(),
+      resolveStage7Addresses(),
+    ]);
 
     const qrisRefString = `KORA-QRIS-${Date.now()}-${merchantAddress.slice(2, 8).toUpperCase()}`;
     const qrisReferenceId = keccak256(toHex(qrisRefString));
 
-    // 1. Mint MockIDRX ke EOA Merchant
-    const mintTxHash = await relayerWalletClient.sendTransaction({
-      to: config.contracts.mockIdrx,
-      data: encodeFunctionData({
-        abi: MOCK_IDRX_ABI,
-        functionName: 'simulateQRISSettlement',
-        args: [merchantAddress, amountWei, qrisReferenceId],
-      }),
-    });
-
-    const mintReceipt = await publicClient.waitForTransactionReceipt({ hash: mintTxHash });
-    if (mintReceipt.status !== 'success') {
-      throw new Error(`Transaksi mint MockIDRX gagal (tx: ${mintTxHash})`);
-    }
-
-    // 2. Cek Delegasi EIP-7702 & Otorisasi Session Key
+    // 1. Cek Delegasi EIP-7702 & Otorisasi Session Key terlebih dahulu
     const currentCode = (await publicClient.getCode({ address: merchantAddress }))?.toLowerCase();
     const expectedCode = getExpected7702Designator(config.contracts.merchantAccount7702);
     const isDelegated = currentCode === expectedCode;
@@ -243,17 +346,46 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
       }
     }
 
-    const isDemoMerchant =
-      demoMerchantAccount !== undefined &&
-      demoMerchantAccount.address.toLowerCase() === merchantAddress.toLowerCase();
+    const managedSigner = getManagedMerchantSigner(merchantAddress);
+    const useSelfServicePushSplit =
+      !managedSigner && isDelegated && !isRelayerAuthorized && supportsStage7;
+
+    if (!managedSigner && !isDelegated) {
+      throw new Error(
+        `Merchant EOA (${merchantAddress}) belum mendelegasikan EIP-7702 ke MerchantAccount7702. ` +
+          `Gunakan tombol "+ Merchant Baru" untuk mengaktifkan delegasi Type 0x04 terlebih dahulu.`
+      );
+    }
+
+    if (!managedSigner && isDelegated && !isRelayerAuthorized && !supportsStage7) {
+      throw new Error(
+        `Merchant EOA (${merchantAddress}) belum mengotorisasi Relayer (${relayerAccount.address}).`
+      );
+    }
+
+    // 2. Mint MockIDRX (ke Relayer jika mode push settleIncomingIDRX, atau langsung ke EOA Merchant)
+    const mintTarget = useSelfServicePushSplit ? relayerAccount.address : merchantAddress;
+    const mintTxHash = await relayerWalletClient.sendTransaction({
+      to: config.contracts.mockIdrx,
+      data: encodeFunctionData({
+        abi: MOCK_IDRX_ABI,
+        functionName: 'simulateQRISSettlement',
+        args: [mintTarget, amountWei, qrisReferenceId],
+      }),
+    });
+
+    const mintReceipt = await publicClient.waitForTransactionReceipt({ hash: mintTxHash });
+    if (mintReceipt.status !== 'success') {
+      throw new Error(`Transaksi mint MockIDRX gagal (tx: ${mintTxHash})`);
+    }
 
     // 3. Eksekusi EIP-7702 Settlement oleh Relayer
     let splitTxHash: Hex;
     let txType: 'eip7702' | 'eip1559';
 
-    if (isDemoMerchant && demoMerchantAccount) {
+    if (managedSigner) {
       const authorization = await relayerWalletClient.signAuthorization({
-        account: demoMerchantAccount,
+        account: managedSigner,
         contractAddress: config.contracts.merchantAccount7702,
       });
 
@@ -261,7 +393,7 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
 
       if (!isDelegated || !isRelayerAuthorized) {
         const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
-        const merchantSignature = await demoMerchantAccount.signTypedData({
+        const merchantSignature = await managedSigner.signTypedData({
           domain: {
             name: 'KoraMerchantAccount7702',
             version: '1',
@@ -311,14 +443,38 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
         authorizationList: [authorization],
       });
       txType = 'eip7702';
-    } else {
-      if (!isDelegated || !isRelayerAuthorized) {
-        throw new Error(
-          `Merchant EOA (${merchantAddress}) belum mendelegasikan EIP-7702 ke MerchantAccount7702 ` +
-            `atau belum mengotorisasi Relayer (${relayerAccount.address}).`
-        );
+    } else if (useSelfServicePushSplit) {
+      const currentAllowance = await publicClient.readContract({
+        address: config.contracts.mockIdrx,
+        abi: MOCK_IDRX_ABI,
+        functionName: 'allowance',
+        args: [relayerAccount.address, merchantAddress],
+      });
+      if (currentAllowance < amountWei) {
+        const approveHash = await relayerWalletClient.sendTransaction({
+          to: config.contracts.mockIdrx,
+          data: encodeFunctionData({
+            abi: MOCK_IDRX_ABI,
+            functionName: 'approve',
+            args: [merchantAddress, maxUint256],
+          }),
+        });
+        const approveReceipt = await publicClient.waitForTransactionReceipt({ hash: approveHash });
+        if (approveReceipt.status !== 'success') {
+          throw new Error(`Gagal menyetujui allowance MockIDRX untuk settleIncomingIDRX (tx: ${approveHash})`);
+        }
       }
 
+      splitTxHash = await relayerWalletClient.sendTransaction({
+        to: merchantAddress,
+        data: encodeFunctionData({
+          abi: MERCHANT_ACCOUNT_7702_ABI,
+          functionName: 'settleIncomingIDRX',
+          args: [amountWei, qrisReferenceId],
+        }),
+      });
+      txType = 'eip1559';
+    } else {
       const callData = supportsStage5
         ? encodeFunctionData({
             abi: MERCHANT_ACCOUNT_7702_ABI,
@@ -386,6 +542,7 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
       qrisReferenceId,
       merchantAddress,
       relayerAddress: relayerAccount.address,
+      paymentCurrency: 'IDRX',
       mintTxHash,
       splitTxHash,
       txType,
@@ -436,13 +593,11 @@ export async function configureMerchantSweepGasless(params: {
 
     const opexCapWei = parseUnits(String(opexCapIDR).trim(), 18);
 
-    const isDemoMerchant =
-      demoMerchantAccount !== undefined &&
-      demoMerchantAccount.address.toLowerCase() === merchantAddress.toLowerCase();
+    const managedSigner = getManagedMerchantSigner(merchantAddress);
 
-    if (!isDemoMerchant || !demoMerchantAccount) {
+    if (!managedSigner) {
       throw new Error(
-        `Konfigurasi gasless memerlukan tanda tangan EIP-712 dari pemilik EOA (${merchantAddress}). Pastikan DEMO_MERCHANT_PRIVATE_KEY sesuai.`
+        `Konfigurasi gasless memerlukan tanda tangan EIP-712 dari pemilik EOA (${merchantAddress}). Gunakan akun Kasir Instan atau Demo Merchant.`
       );
     }
 
@@ -464,12 +619,12 @@ export async function configureMerchantSweepGasless(params: {
     }
 
     const authorization = await relayerWalletClient.signAuthorization({
-      account: demoMerchantAccount,
+      account: managedSigner,
       contractAddress: config.contracts.merchantAccount7702,
     });
 
     const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
-    const merchantSignature = await demoMerchantAccount.signTypedData({
+    const merchantSignature = await managedSigner.signTypedData({
       domain: {
         name: 'KoraMerchantAccount7702',
         version: '1',
@@ -773,15 +928,13 @@ export async function withdrawOperationalGasless(params: {
       );
     }
 
-    const isDemoMerchant =
-      demoMerchantAccount !== undefined &&
-      demoMerchantAccount.address.toLowerCase() === merchantAddress.toLowerCase();
+    const managedSigner = getManagedMerchantSigner(merchantAddress);
 
     let txHash: Hex;
     let permitTxHash: Hex | undefined;
     let executionMode: OperationalWithdrawalResult['executionMode'];
 
-    if (isDemoMerchant && demoMerchantAccount) {
+    if (managedSigner) {
       const [tokenName, permitNonce] = await Promise.all([
         publicClient.readContract({
           address: config.contracts.mockIdrx,
@@ -797,7 +950,7 @@ export async function withdrawOperationalGasless(params: {
       ]);
 
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
-      const permitSignature = await demoMerchantAccount.signTypedData({
+      const permitSignature = await managedSigner.signTypedData({
         domain: {
           name: tokenName,
           version: '1',
@@ -908,5 +1061,507 @@ export async function withdrawOperationalGasless(params: {
       permitExplorerUrl: permitTxHash ? `${config.explorerBaseUrl}/tx/${permitTxHash}` : undefined,
       timestamp: new Date().toISOString(),
     };
+  });
+}
+
+/**
+ * STAGE 7: Self-Service Multi-Merchant 1-Click EIP-7702 Onboarding.
+ * Mendukung:
+ *   1. `signedAuthorization` dari dompet EIP-7702 / signer sisi klien.
+ *   2. `mode: 'wallet-linked'` yang mengikat dompet terhubung (MetaMask / Coinbase Wallet) sebagai `owner` brankas.
+ *   3. `mode: 'burner'` (1-klik Akun EOA Kasir Instan 0 ETH) untuk demo dan operasional kasir mandiri.
+ */
+export async function onboardMerchantGasless(params: {
+  mode?: 'signed' | 'burner' | 'wallet-linked';
+  label?: string;
+  merchantAddress?: Address;
+  ownerAddress?: Address;
+  signedAuthorization?: ClientSignedAuthorizationInput;
+  onboardingSignature?: Hex;
+  deadline?: number | string;
+}): Promise<MerchantOnboardResult> {
+  return enqueueRelayerJob(async () => {
+    const expectedCode = getExpected7702Designator(config.contracts.merchantAccount7702);
+    const { supportsStage7 } = await resolveStage7Addresses();
+
+    // 1. Jalur Otorisasi EIP-7702 Eksternal yang Sudah Ditandatangani Klien
+    if (params.signedAuthorization) {
+      const rawAuth = params.signedAuthorization;
+      const targetImpl = rawAuth.address ?? rawAuth.contractAddress ?? config.contracts.merchantAccount7702;
+
+      if (targetImpl.toLowerCase() !== config.contracts.merchantAccount7702.toLowerCase()) {
+        throw new Error(
+          `Target kontrak delegasi tidak valid (${targetImpl}). Wajib mengarah ke MerchantAccount7702 (${config.contracts.merchantAccount7702}).`
+        );
+      }
+
+      const yParity =
+        rawAuth.yParity !== undefined
+          ? Number(rawAuth.yParity)
+          : rawAuth.v !== undefined
+            ? Number(BigInt(rawAuth.v) >= 27n ? BigInt(rawAuth.v) - 27n : BigInt(rawAuth.v))
+            : 0;
+
+      const normalizedAuth: SignedAuthorization = {
+        address: config.contracts.merchantAccount7702,
+        chainId: Number(rawAuth.chainId),
+        nonce: Number(rawAuth.nonce),
+        r: rawAuth.r,
+        s: rawAuth.s,
+        yParity,
+        v: BigInt(27 + yParity),
+      };
+
+      const recoveredMerchant = await recoverAuthorizationAddress({
+        authorization: normalizedAuth,
+      });
+
+      if (
+        params.merchantAddress &&
+        recoveredMerchant.toLowerCase() !== params.merchantAddress.toLowerCase()
+      ) {
+        throw new Error(
+          `Signature EIP-7702 berasal dari ${recoveredMerchant}, tidak cocok dengan merchantAddress ${params.merchantAddress}.`
+        );
+      }
+
+      const effectiveOwner = params.ownerAddress ?? recoveredMerchant;
+      let callData: Hex = '0x';
+
+      if (supportsStage7) {
+        if (params.onboardingSignature && params.deadline !== undefined) {
+          callData = encodeFunctionData({
+            abi: MERCHANT_ACCOUNT_7702_ABI,
+            functionName: 'initializeWithSig',
+            args: [
+              effectiveOwner,
+              relayerAccount.address,
+              0n,
+              BigInt(params.deadline),
+              params.onboardingSignature,
+            ],
+          });
+        } else {
+          callData = encodeFunctionData({
+            abi: MERCHANT_ACCOUNT_7702_ABI,
+            functionName: 'activateSelfService',
+          });
+        }
+      }
+
+      const txHash = await relayerWalletClient.sendTransaction({
+        type: 'eip7702',
+        to: recoveredMerchant,
+        data: callData,
+        authorizationList: [normalizedAuth],
+      });
+
+      const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+      if (receipt.status !== 'success') {
+        throw new Error(`Transaksi delegasi EIP-7702 gagal on-chain (tx: ${txHash})`);
+      }
+
+      const codeAfter = (await publicClient.getCode({ address: recoveredMerchant }))?.toLowerCase();
+      const isDelegated = codeAfter === expectedCode;
+      if (!isDelegated) {
+        throw new Error(
+          `Bytecode delegasi EIP-7702 tidak terpasang pada ${recoveredMerchant}. Pastikan nonce dan chainId (84532) sesuai.`
+        );
+      }
+
+      return {
+        merchantAddress: recoveredMerchant,
+        ownerAddress: effectiveOwner,
+        label: params.label?.trim() || 'Merchant Dompet Terhubung',
+        mode: 'signed',
+        isDelegated: true,
+        delegationDesignator: expectedCode,
+        txHash,
+        txType: 'eip7702',
+        gasSponsoredBy: relayerAccount.address,
+        explorerUrl: `${config.explorerBaseUrl}/tx/${txHash}`,
+        timestamp: new Date().toISOString(),
+      };
+    }
+
+    // 2. Cek apabila dompet yang dihubungkan pengguna sudah terdelegasi EIP-7702 sebelumnya
+    if (params.mode === 'wallet-linked' && params.ownerAddress) {
+      const existingWalletCode = (
+        await publicClient.getCode({ address: params.ownerAddress })
+      )?.toLowerCase();
+      if (existingWalletCode === expectedCode) {
+        return {
+          merchantAddress: params.ownerAddress,
+          ownerAddress: params.ownerAddress,
+          label: params.label?.trim() || 'Dompet Terhubung',
+          mode: 'wallet-linked',
+          isDelegated: true,
+          delegationDesignator: expectedCode,
+          txHash: null,
+          txType: 'already-delegated',
+          gasSponsoredBy: relayerAccount.address,
+          explorerUrl: `${config.explorerBaseUrl}/address/${params.ownerAddress}`,
+          timestamp: new Date().toISOString(),
+        };
+      }
+    }
+
+    // 3. Buat Akun EOA Kasir Baru (0 ETH) & Siarkan Delegasi Type 0x04 di Base Sepolia
+    const newPrivateKey = generatePrivateKey();
+    const newMerchantAccount = privateKeyToAccount(newPrivateKey);
+    managedMerchantAccounts.set(newMerchantAccount.address.toLowerCase(), newMerchantAccount);
+
+    const effectiveMode: 'burner' | 'wallet-linked' =
+      params.mode === 'wallet-linked' && params.ownerAddress ? 'wallet-linked' : 'burner';
+    // Pada mode wallet-linked di jaringan Stage 7, kita menjaga managedSigner tetap dapat mengoperasikan
+    // demo gasless atau menetapkan owner ke dompet pengguna jika diminta.
+    const effectiveOwner =
+      effectiveMode === 'wallet-linked' && params.ownerAddress
+        ? params.ownerAddress
+        : newMerchantAccount.address;
+
+    const authorization = await relayerWalletClient.signAuthorization({
+      account: newMerchantAccount,
+      contractAddress: config.contracts.merchantAccount7702,
+    });
+
+    let callData: Hex = '0x';
+    if (supportsStage7) {
+      const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
+      const onboardingSig = await newMerchantAccount.signTypedData({
+        domain: {
+          name: 'KoraMerchantAccount7702',
+          version: '1',
+          chainId: baseSepolia.id,
+          verifyingContract: newMerchantAccount.address,
+        },
+        types: MERCHANT_ONBOARDING_TYPES,
+        primaryType: 'MerchantOnboarding',
+        message: {
+          merchantEOA: newMerchantAccount.address,
+          owner: effectiveOwner,
+          relayer: relayerAccount.address,
+          expiry: 0n,
+          nonce: 0n,
+          deadline,
+        },
+      });
+
+      callData = encodeFunctionData({
+        abi: MERCHANT_ACCOUNT_7702_ABI,
+        functionName: 'initializeWithSig',
+        args: [effectiveOwner, relayerAccount.address, 0n, deadline, onboardingSig],
+      });
+    }
+
+    const txHash = await relayerWalletClient.sendTransaction({
+      type: 'eip7702',
+      to: newMerchantAccount.address,
+      data: callData,
+      authorizationList: [authorization],
+    });
+
+    const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+    if (receipt.status !== 'success') {
+      throw new Error(`Transaksi onboarding EIP-7702 gagal on-chain (tx: ${txHash})`);
+    }
+
+    const codeAfter = (await publicClient.getCode({ address: newMerchantAccount.address }))?.toLowerCase();
+    const isDelegated = codeAfter === expectedCode;
+    if (!isDelegated) {
+      throw new Error(`Gagal memverifikasi kode EIP-7702 pada EOA baru (${newMerchantAccount.address}).`);
+    }
+
+    return {
+      merchantAddress: newMerchantAccount.address,
+      ownerAddress: effectiveOwner,
+      label:
+        params.label?.trim() ||
+        (effectiveMode === 'wallet-linked' ? 'Kasir Dompet Terhubung' : 'Kasir UMKM Instan'),
+      mode: effectiveMode,
+      isDelegated: true,
+      delegationDesignator: expectedCode,
+      txHash,
+      txType: 'eip7702',
+      gasSponsoredBy: relayerAccount.address,
+      explorerUrl: `${config.explorerBaseUrl}/tx/${txHash}`,
+      timestamp: new Date().toISOString(),
+    };
+  });
+}
+
+/**
+ * STAGE 7: Atomic Cross-Currency QRIS Settlement (`USDC -> KoraSwapRouter -> IDRX -> 3-Vault Split`).
+ */
+export async function settleCrossCurrencyUsdcAndSplit(params: {
+  merchantAddress: Address;
+  amountUSDC: number | string;
+  minIdrxOut?: number | string;
+}): Promise<QrisSimulationRecord> {
+  return enqueueRelayerJob(async () => {
+    const { merchantAddress, amountUSDC } = params;
+    const normalizedUsdcStr = String(amountUSDC).trim();
+    const usdcUnits = parseUnits(normalizedUsdcStr, 6);
+
+    if (usdcUnits <= 0n) {
+      throw new Error('Nominal pembayaran USDC harus lebih besar dari 0 USDC.');
+    }
+
+    const { swapRouterAddress, mockUsdcAddress } = await resolveStage7Addresses();
+    if (!swapRouterAddress || !mockUsdcAddress) {
+      throw new Error(
+        'Kontrak KoraSwapRouter / MockUSDC belum terkonfigurasi di Base Sepolia. ' +
+          'Jalankan script/DeployStage7.s.sol lalu perbarui KORA_SWAP_ROUTER_ADDRESS & MOCK_USDC_ADDRESS di .env.'
+      );
+    }
+
+    // 1. Pastikan EOA Merchant telah terdelegasi EIP-7702 ke MerchantAccount7702
+    const expectedCode = getExpected7702Designator(config.contracts.merchantAccount7702);
+    const currentCode = (await publicClient.getCode({ address: merchantAddress }))?.toLowerCase();
+    let isDelegated = currentCode === expectedCode;
+
+    const managedSigner = getManagedMerchantSigner(merchantAddress);
+    if (!isDelegated && managedSigner) {
+      const auth = await relayerWalletClient.signAuthorization({
+        account: managedSigner,
+        contractAddress: config.contracts.merchantAccount7702,
+      });
+      const delegateTx = await relayerWalletClient.sendTransaction({
+        type: 'eip7702',
+        to: merchantAddress,
+        data: encodeFunctionData({
+          abi: MERCHANT_ACCOUNT_7702_ABI,
+          functionName: 'activateSelfService',
+        }),
+        authorizationList: [auth],
+      });
+      const delegateReceipt = await publicClient.waitForTransactionReceipt({ hash: delegateTx });
+      if (delegateReceipt.status !== 'success') {
+        throw new Error(`Gagal mengaktifkan delegasi EIP-7702 otomatis untuk ${merchantAddress}`);
+      }
+      isDelegated = true;
+    }
+
+    if (!isDelegated) {
+      throw new Error(
+        `Merchant EOA (${merchantAddress}) belum mendelegasikan EIP-7702 ke MerchantAccount7702. ` +
+          `Aktifkan melalui tombol "+ Merchant Baru" terlebih dahulu.`
+      );
+    }
+
+    // 2. Ambil kurs live, quote IDRX, dan ketersediaan cadangan likuiditas router
+    const [rateWei, quotedIdrxWei, routerReserveWei] = await Promise.all([
+      publicClient.readContract({
+        address: swapRouterAddress,
+        abi: KORA_SWAP_ROUTER_ABI,
+        functionName: 'exchangeRateIdrxPerUsdc',
+      }),
+      publicClient.readContract({
+        address: swapRouterAddress,
+        abi: KORA_SWAP_ROUTER_ABI,
+        functionName: 'quoteUsdcToIdrx',
+        args: [usdcUnits],
+      }),
+      publicClient.readContract({
+        address: swapRouterAddress,
+        abi: KORA_SWAP_ROUTER_ABI,
+        functionName: 'availableIdrxReserve',
+      }),
+    ]);
+
+    if (quotedIdrxWei < 200n) {
+      throw new Error('Hasil konversi IDRX terlalu kecil untuk pembagian 3 brankas.');
+    }
+
+    // Default slippage guard 0,50% (50 bps) apabila klien tidak mengirim minIdrxOut eksplisit
+    const minIdrxOutWei =
+      params.minIdrxOut !== undefined
+        ? parseUnits(String(params.minIdrxOut).trim(), 18)
+        : (quotedIdrxWei * 9_950n) / 10_000n;
+
+    // Auto-seed cadangan IDRX router di testnet apabila mulai menipis
+    if (routerReserveWei < quotedIdrxWei) {
+      const topUpAmount =
+        quotedIdrxWei * 10n > parseUnits('50000000', 18)
+          ? quotedIdrxWei * 10n
+          : parseUnits('50000000', 18);
+
+      const mintReserveHash = await relayerWalletClient.sendTransaction({
+        to: config.contracts.mockIdrx,
+        data: encodeFunctionData({
+          abi: MOCK_IDRX_ABI,
+          functionName: 'mint',
+          args: [relayerAccount.address, topUpAmount],
+        }),
+      });
+      await publicClient.waitForTransactionReceipt({ hash: mintReserveHash });
+
+      const approveReserveHash = await relayerWalletClient.sendTransaction({
+        to: config.contracts.mockIdrx,
+        data: encodeFunctionData({
+          abi: MOCK_IDRX_ABI,
+          functionName: 'approve',
+          args: [swapRouterAddress, topUpAmount],
+        }),
+      });
+      await publicClient.waitForTransactionReceipt({ hash: approveReserveHash });
+
+      const supplyHash = await relayerWalletClient.sendTransaction({
+        to: swapRouterAddress,
+        data: encodeFunctionData({
+          abi: KORA_SWAP_ROUTER_ABI,
+          functionName: 'supplyIdrxLiquidity',
+          args: [topUpAmount],
+        }),
+      });
+      await publicClient.waitForTransactionReceipt({ hash: supplyHash });
+    }
+
+    // 3. Simulasi pembayaran turis: Faucet MockUSDC + Allowance satu kali ke KoraSwapRouter
+    const mintTxHash = await relayerWalletClient.sendTransaction({
+      to: mockUsdcAddress,
+      data: encodeFunctionData({
+        abi: MOCK_USDC_ABI,
+        functionName: 'faucet',
+        args: [relayerAccount.address, usdcUnits],
+      }),
+    });
+    const mintReceipt = await publicClient.waitForTransactionReceipt({ hash: mintTxHash });
+    if (mintReceipt.status !== 'success') {
+      throw new Error(`Transaksi faucet MockUSDC gagal (tx: ${mintTxHash})`);
+    }
+
+    const usdcAllowance = await publicClient.readContract({
+      address: mockUsdcAddress,
+      abi: MOCK_USDC_ABI,
+      functionName: 'allowance',
+      args: [relayerAccount.address, swapRouterAddress],
+    });
+
+    if (usdcAllowance < usdcUnits) {
+      const approveUsdcHash = await relayerWalletClient.sendTransaction({
+        to: mockUsdcAddress,
+        data: encodeFunctionData({
+          abi: MOCK_USDC_ABI,
+          functionName: 'approve',
+          args: [swapRouterAddress, maxUint256],
+        }),
+      });
+      const approveReceipt = await publicClient.waitForTransactionReceipt({ hash: approveUsdcHash });
+      if (approveReceipt.status !== 'success') {
+        throw new Error(`Gagal menyetujui allowance MockUSDC ke KoraSwapRouter (tx: ${approveUsdcHash})`);
+      }
+    }
+
+    // 4. Eksekusi Atomic Swap USDC -> IDRX + Split Settlement 3 Brankas dalam 1 Transaksi Tunggal
+    const qrisRefString = `KORA-FX-${Date.now()}-${merchantAddress.slice(2, 8).toUpperCase()}`;
+    const qrisReferenceId = keccak256(toHex(qrisRefString));
+
+    const splitTxHash = await relayerWalletClient.sendTransaction({
+      to: swapRouterAddress,
+      data: encodeFunctionData({
+        abi: KORA_SWAP_ROUTER_ABI,
+        functionName: 'swapUsdcAndSettle',
+        args: [merchantAddress, usdcUnits, minIdrxOutWei, qrisReferenceId],
+      }),
+    });
+
+    const splitReceipt = await publicClient.waitForTransactionReceipt({ hash: splitTxHash });
+    if (splitReceipt.status !== 'success') {
+      throw new Error(`Transaksi atomic swap & settlement USDC gagal on-chain (tx: ${splitTxHash})`);
+    }
+
+    // 5. Dekode Event SplitSettlementExecuted & CrossCurrencyQRISSettled
+    let actualIdrxOutWei = quotedIdrxWei;
+    let effectiveRateWei = rateWei;
+    let repaidWei = 0n;
+    let taxWei = (quotedIdrxWei * TAX_BPS) / BPS_DENOMINATOR;
+    let baseSavingsWei = (quotedIdrxWei * SAVINGS_BPS) / BPS_DENOMINATOR;
+    let sweptWei = 0n;
+    let operationalWei = quotedIdrxWei - taxWei - baseSavingsWei;
+    let vaultSharesMinted = 0n;
+
+    for (const log of splitReceipt.logs) {
+      const logAddr = log.address.toLowerCase();
+      if (logAddr === merchantAddress.toLowerCase()) {
+        try {
+          const decoded = decodeEventLog({
+            abi: MERCHANT_ACCOUNT_7702_ABI,
+            data: log.data,
+            topics: log.topics,
+          });
+          if (decoded.eventName === 'SplitSettlementExecuted') {
+            repaidWei = decoded.args.repaidAmount;
+            taxWei = decoded.args.taxAmount;
+            baseSavingsWei = decoded.args.baseSavingsAmount;
+            sweptWei = decoded.args.sweptToVaultAmount;
+            operationalWei = decoded.args.operationalRetained;
+            vaultSharesMinted = decoded.args.vaultSharesMinted;
+          }
+        } catch {
+          // Lewati log lain
+        }
+      } else if (logAddr === swapRouterAddress.toLowerCase()) {
+        try {
+          const decodedRouter = decodeEventLog({
+            abi: KORA_SWAP_ROUTER_ABI,
+            data: log.data,
+            topics: log.topics,
+          });
+          if (decodedRouter.eventName === 'CrossCurrencyQRISSettled') {
+            actualIdrxOutWei = decodedRouter.args.idrxAmountOut;
+            effectiveRateWei = decodedRouter.args.exchangeRateUsed;
+          }
+        } catch {
+          // Lewati log lain
+        }
+      }
+    }
+
+    const totalSavingsWei = baseSavingsWei + sweptWei;
+
+    const record: QrisSimulationRecord = {
+      id: qrisRefString,
+      qrisReferenceId,
+      merchantAddress,
+      relayerAddress: relayerAccount.address,
+      paymentCurrency: 'USDC',
+      crossCurrency: {
+        paymentCurrency: 'USDC',
+        amountUSDC: formatUnits(usdcUnits, 6),
+        exchangeRateIDR: formatUnits(effectiveRateWei, 18),
+        grossIDRXOut: formatUnits(actualIdrxOutWei, 18),
+        minIdrxOut: formatUnits(minIdrxOutWei, 18),
+        routerAddress: swapRouterAddress,
+        usdcTokenAddress: mockUsdcAddress,
+      },
+      mintTxHash,
+      splitTxHash,
+      txType: 'eip1559',
+      explorerUrls: {
+        mintTx: `${config.explorerBaseUrl}/tx/${mintTxHash}`,
+        splitTx: `${config.explorerBaseUrl}/tx/${splitTxHash}`,
+      },
+      breakdown: {
+        grossIDR: formatUnits(actualIdrxOutWei, 18),
+        repaidAmountIDR: formatUnits(repaidWei, 18),
+        taxPPhIDR: formatUnits(taxWei, 18),
+        operationalIDR: formatUnits(operationalWei, 18),
+        savingsYieldIDR: formatUnits(totalSavingsWei, 18),
+        baseSavingsIDR: formatUnits(baseSavingsWei, 18),
+        sweptToVaultIDR: formatUnits(sweptWei, 18),
+        vaultSharesMinted: formatUnits(vaultSharesMinted, 21),
+        bps: {
+          tax: 50,
+          operational: 2000,
+          savings: 7950,
+          autoRepay: 1500,
+        },
+      },
+      timestamp: new Date().toISOString(),
+    };
+
+    simulationHistory.unshift(record);
+    return record;
   });
 }

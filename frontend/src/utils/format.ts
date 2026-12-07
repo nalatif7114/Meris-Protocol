@@ -16,6 +16,17 @@ export function formatIDR(value: number | string, allowDecimals = true): string 
   return `Rp ${(allowDecimals ? idrFormatter : idrIntegerFormatter).format(num)}`;
 }
 
+const usdcFormatter = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 4,
+});
+
+export function formatUSDC(value: number | string): string {
+  const num = typeof value === 'string' ? Number(value) : value;
+  if (!Number.isFinite(num)) return '$0.00 USDC';
+  return `$${usdcFormatter.format(num)} USDC`;
+}
+
 export function formatWeiToIDR(wei: bigint | undefined, allowDecimals = true): string {
   if (wei === undefined) return 'Rp 0';
   return formatIDR(Number(formatUnits(wei, 18)), allowDecimals);
@@ -70,16 +81,30 @@ export function formatCountdown(unlockTimestampSec: bigint | number | undefined,
 }
 
 /**
- * Membangun payload QRIS dinamis bergaya EMVCo untuk ditampilkan pada terminal kasir.
+ * Membangun payload QRIS dinamis bergaya EMVCo untuk ditampilkan pada terminal kasir
+ * (mendukung tagihan domestik IDRX maupun tagihan lintas mata uang USDC Tourist Pay).
  */
-export function buildDynamicQrisPayload(merchantAddress: string, amountIDR: number, invoiceId: string): string {
-  const safeAmount = Math.max(0, Math.floor(amountIDR));
+export function buildDynamicQrisPayload(
+  merchantAddress: string,
+  amountIDR: number,
+  invoiceId: string,
+  currency: 'IDRX' | 'USDC' = 'IDRX',
+  amountUSDC?: number
+): string {
+  const isUsdc = currency === 'USDC';
+  const amountField = isUsdc
+    ? Number.isFinite(amountUSDC) && (amountUSDC ?? 0) > 0
+      ? Number(amountUSDC).toFixed(2)
+      : '0.00'
+    : String(Math.max(0, Math.floor(amountIDR)));
+  const isoCurrency = isUsdc ? '840' : '360'; // 840 = USD (USDC Cross-Border), 360 = IDR (IDRX)
+
   return [
     '000201010212', // EMVCo Dynamic QRIS Header
     '26580014ID.CO.KORAPAYFI.WWW',
     `0118${merchantAddress.slice(0, 18).toUpperCase()}`,
-    `520458125303360`, // MCC + Currency 360 (IDR)
-    `54${String(safeAmount).length.toString().padStart(2, '0')}${safeAmount}`,
+    `520458125303${isoCurrency}`,
+    `54${amountField.length.toString().padStart(2, '0')}${amountField}`,
     '5802ID5914KORA-UMKM-POS6007JAKARTA',
     `62${(invoiceId.length + 4).toString().padStart(2, '0')}05${invoiceId.length.toString().padStart(2, '0')}${invoiceId}`,
     '6304KORA',

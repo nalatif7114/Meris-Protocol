@@ -1,18 +1,65 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAccount, useConnect, useDisconnect, useSwitchChain } from 'wagmi';
 import { baseSepolia } from 'wagmi/chains';
 import { isAddress, type Address } from 'viem';
-import { ArrowLeft, ArrowRight, Check, Copy, ExternalLink, LogOut, Pencil, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Copy,
+  ExternalLink,
+  LogOut,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { LandingOverview } from './components/LandingOverview';
+import { MerchantOnboardingModal } from './components/MerchantOnboardingModal';
 import { QrisCashierTab } from './components/QrisCashierTab';
 import { VaultDashboardTab } from './components/VaultDashboardTab';
 import { WorkingCapitalTab } from './components/WorkingCapitalTab';
 import { getResolvedContracts } from './config/contracts';
 import { ENV, getBaseScanAddressUrl, isConfiguredAddress } from './config/wagmi';
-import type { RelayerHealthResponse, SplitTransactionItem } from './types/kora';
+import type {
+  RelayerHealthResponse,
+  SplitTransactionItem,
+  StoredMerchantProfile,
+} from './types/kora';
 import { shortenAddress } from './utils/format';
 
 type ActiveTab = 'overview' | 'cashier' | 'vault' | 'credit';
+
+const STORAGE_MERCHANTS_KEY = 'kora_payfi_merchants_v1';
+const STORAGE_ACTIVE_MERCHANT_KEY = 'kora_payfi_active_merchant_v1';
+
+function loadStoredMerchants(): StoredMerchantProfile[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_MERCHANTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is StoredMerchantProfile =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as StoredMerchantProfile).address === 'string' &&
+        isAddress((item as StoredMerchantProfile).address)
+    );
+  } catch {
+    return [];
+  }
+}
+
+function loadInitialActiveMerchant(): string {
+  try {
+    const savedActive = window.localStorage.getItem(STORAGE_ACTIVE_MERCHANT_KEY);
+    if (savedActive && isAddress(savedActive)) return savedActive;
+  } catch {
+    // Ignore storage read error
+  }
+  return isConfiguredAddress(ENV.demoMerchantAddress) ? ENV.demoMerchantAddress : '';
+}
 
 export default function App() {
   const { address: connectedAddress, isConnected, chainId } = useAccount();
@@ -25,15 +72,23 @@ export default function App() {
   const [cashierPresetIDR, setCashierPresetIDR] = useState<number | null>(null);
 
   const [relayerHealth, setRelayerHealth] = useState<RelayerHealthResponse | null>(null);
-  const [customMerchantInput, setCustomMerchantInput] = useState<string>(
-    isConfiguredAddress(ENV.demoMerchantAddress) ? ENV.demoMerchantAddress : ''
+  const [savedMerchants, setSavedMerchants] = useState<StoredMerchantProfile[]>(() =>
+    loadStoredMerchants()
+  );
+  const [customMerchantInput, setCustomMerchantInput] = useState<string>(() =>
+    loadInitialActiveMerchant()
   );
   const [isEditingMerchant, setIsEditingMerchant] = useState(false);
+  const [isOnboardingModalOpen, setIsOnboardingModalOpen] = useState(false);
   const [copiedMerchant, setCopiedMerchant] = useState(false);
   const [sessionTransactions, setSessionTransactions] = useState<SplitTransactionItem[]>([]);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
-  const resolvedContracts = getResolvedContracts(relayerHealth?.contracts?.merchantCreditLine ?? null);
+  const resolvedContracts = getResolvedContracts(
+    relayerHealth?.contracts?.merchantCreditLine ?? null,
+    relayerHealth?.contracts?.koraSwapRouter ?? null,
+    relayerHealth?.contracts?.mockUsdc ?? null
+  );
 
   const activeMerchantAddress: Address = isAddress(customMerchantInput)
     ? customMerchantInput
@@ -42,6 +97,24 @@ export default function App() {
         ? ENV.demoMerchantAddress
         : resolvedContracts.merchantAccount7702);
 
+  // Persist saved merchants & active merchant selection in localStorage
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_MERCHANTS_KEY, JSON.stringify(savedMerchants));
+    } catch {
+      // Ignore storage quota error
+    }
+  }, [savedMerchants]);
+
+  useEffect(() => {
+    if (!isConfiguredAddress(activeMerchantAddress)) return;
+    try {
+      window.localStorage.setItem(STORAGE_ACTIVE_MERCHANT_KEY, activeMerchantAddress);
+    } catch {
+      // Ignore storage error
+    }
+  }, [activeMerchantAddress]);
+
   useEffect(() => {
     async function loadRelayerInfo() {
       try {
@@ -49,15 +122,35 @@ export default function App() {
         if (!res.ok) return;
         const data = (await res.json()) as RelayerHealthResponse;
         setRelayerHealth(data);
-        if (!customMerchantInput && data.demoMerchantAddress && isAddress(data.demoMerchantAddress)) {
-          setCustomMerchantInput(data.demoMerchantAddress);
+
+        const demoAddr =
+          data.demoMerchantAddress && isAddress(data.demoMerchantAddress)
+            ? data.demoMerchantAddress
+            : isConfiguredAddress(ENV.demoMerchantAddress)
+              ? ENV.demoMerchantAddress
+              : null;
+
+        if (demoAddr) {
+          setSavedMerchants((prev) => {
+            const exists = prev.some((m) => m.address.toLowerCase() === demoAddr.toLowerCase());
+            if (exists) return prev;
+            return [
+              {
+                address: demoAddr,
+                label: 'Warung Kopi Nusantara (Demo)',
+                mode: 'demo',
+                createdAt: new Date().toISOString(),
+              },
+              ...prev,
+            ];
+          });
+          setCustomMerchantInput((prev) => (prev && isAddress(prev) ? prev : demoAddr));
         }
       } catch {
         setRelayerHealth(null);
       }
     }
     void loadRelayerInfo();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -69,9 +162,7 @@ export default function App() {
         );
         if (!res.ok) return;
         const json = (await res.json()) as { transactions?: SplitTransactionItem[] };
-        if (json.transactions) {
-          setSessionTransactions(json.transactions);
-        }
+        setSessionTransactions(json.transactions ?? []);
       } catch {
         // Relayer offline; UI continues polling Base Sepolia RPC directly
       }
@@ -79,9 +170,50 @@ export default function App() {
     void loadHistory();
   }, [activeMerchantAddress]);
 
+  const activeMerchantProfile = useMemo(
+    () =>
+      savedMerchants.find(
+        (m) => m.address.toLowerCase() === activeMerchantAddress.toLowerCase()
+      ) ?? null,
+    [savedMerchants, activeMerchantAddress]
+  );
+
+  const liveExchangeRateIDR = useMemo(() => {
+    const parsed = Number(relayerHealth?.exchangeRateIDR ?? 16_000);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 16_000;
+  }, [relayerHealth?.exchangeRateIDR]);
+
   function handlePaymentSuccess(record: SplitTransactionItem) {
-    setSessionTransactions((prev) => [record, ...prev.filter((tx) => tx.splitTxHash !== record.splitTxHash)]);
+    setSessionTransactions((prev) => [
+      record,
+      ...prev.filter((tx) => tx.splitTxHash !== record.splitTxHash),
+    ]);
     setRefreshTrigger((n) => n + 1);
+  }
+
+  function handleMerchantOnboarded(newMerchant: StoredMerchantProfile) {
+    setSavedMerchants((prev) => [
+      newMerchant,
+      ...prev.filter((m) => m.address.toLowerCase() !== newMerchant.address.toLowerCase()),
+    ]);
+    setCustomMerchantInput(newMerchant.address);
+    setSessionTransactions([]);
+    setRefreshTrigger((n) => n + 1);
+  }
+
+  function handleRemoveStoredMerchant(targetAddress: Address) {
+    setSavedMerchants((prev) => {
+      const remaining = prev.filter(
+        (m) => m.address.toLowerCase() !== targetAddress.toLowerCase()
+      );
+      if (
+        activeMerchantAddress.toLowerCase() === targetAddress.toLowerCase() &&
+        remaining.length > 0
+      ) {
+        setCustomMerchantInput(remaining[0].address);
+      }
+      return remaining;
+    });
   }
 
   function handleOpenTerminal(
@@ -205,9 +337,6 @@ export default function App() {
                   <span className="font-mono text-xs font-semibold tracking-wider text-[#FAFAFA]">
                     KORA
                   </span>
-                  <span className="hidden rounded border border-white/[0.08] bg-[#111113] px-1.5 py-0.5 font-mono text-[10px] tracking-wider text-[#71717A] xl:inline-block">
-                    BASE SEPOLIA · 84532
-                  </span>
                 </div>
               </div>
 
@@ -251,7 +380,7 @@ export default function App() {
                 </button>
               </nav>
 
-              {/* Right: Live Relayer Pulse, EOA Switcher, Wallet */}
+              {/* Right: Live Relayer Pulse, EOA Switcher + "+ Merchant Baru", Wallet */}
               <div className="flex items-center gap-2">
                 <div
                   title={
@@ -259,7 +388,7 @@ export default function App() {
                       ? `Relayer: ${relayerHealth.relayerAddress}`
                       : 'Backend Relayer tidak terjangkau'
                   }
-                  className="hidden items-center gap-2 rounded-md border border-white/[0.08] bg-[#111113] px-2.5 py-1.5 font-mono text-[11px] tabular-nums lg:flex"
+                  className="hidden items-center gap-2 rounded-md border border-white/[0.08] bg-[#111113] px-2.5 py-1.5 font-mono text-[11px] tabular-nums xl:flex"
                 >
                   <span className="relative flex h-2 w-2">
                     {relayerOnline && (
@@ -278,14 +407,19 @@ export default function App() {
                   </span>
                 </div>
 
+                {/* Active Merchant EOA Selector */}
                 <div className="flex items-center rounded-md border border-white/[0.08] bg-[#111113] text-[11px]">
                   <span className="hidden border-r border-white/[0.06] px-2 py-1.5 font-mono text-[10px] uppercase tracking-wider text-[#71717A] sm:inline-block">
                     EOA
                   </span>
                   <button
                     type="button"
-                    onClick={handleCopyMerchant}
-                    title="Salin alamat EOA Merchant"
+                    onClick={() => void handleCopyMerchant()}
+                    title={
+                      activeMerchantProfile
+                        ? `${activeMerchantProfile.label} (${activeMerchantAddress})`
+                        : 'Salin alamat EOA Merchant'
+                    }
                     className="flex items-center gap-1.5 px-2.5 py-1.5 font-mono tabular-nums text-[#E4E4E7] transition-colors hover:text-[#FAFAFA]"
                   >
                     <span>
@@ -302,12 +436,22 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setIsEditingMerchant((v) => !v)}
-                    title="Ubah alamat EOA Merchant aktif"
+                    title="Pilih atau ubah EOA Merchant aktif"
                     className="border-l border-white/[0.06] px-2 py-1.5 text-[#71717A] transition-colors hover:text-[#FAFAFA]"
                   >
                     {isEditingMerchant ? <X className="h-3 w-3" /> : <Pencil className="h-3 w-3" />}
                   </button>
                 </div>
+
+                {/* Stage 7: 1-Click Self-Service Multi-Merchant Onboarding Trigger */}
+                <button
+                  type="button"
+                  onClick={() => setIsOnboardingModalOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#10B981]/35 bg-[#10B981]/10 px-2.5 py-1.5 text-xs font-medium text-[#10B981] transition-colors hover:border-[#10B981]/60 hover:bg-[#10B981]/20"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Merchant Baru</span>
+                </button>
 
                 {wrongNetwork && (
                   <button
@@ -320,9 +464,9 @@ export default function App() {
                 )}
 
                 {isConnected && connectedAddress ? (
-                  <div className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#111113] px-2.5 py-1.5 font-mono text-[11px] text-[#E4E4E7]">
+                  <div className="hidden items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#111113] px-2.5 py-1.5 font-mono text-[11px] text-[#E4E4E7] lg:flex">
                     <span className="h-1.5 w-1.5 rounded-full bg-[#10B981]" />
-                    <span className="hidden sm:inline">{shortenAddress(connectedAddress, 4)}</span>
+                    <span>{shortenAddress(connectedAddress, 4)}</span>
                     <button
                       type="button"
                       onClick={() => disconnect()}
@@ -337,7 +481,7 @@ export default function App() {
                     type="button"
                     disabled={isConnecting || connectors.length === 0}
                     onClick={() => connect({ connector: connectors[0] })}
-                    className="rounded-md border border-white/[0.12] bg-[#18181B] px-3 py-1.5 text-xs font-medium text-[#FAFAFA] transition-colors hover:border-white/25 hover:bg-[#27272A] disabled:opacity-50"
+                    className="hidden rounded-md border border-white/[0.12] bg-[#18181B] px-3 py-1.5 text-xs font-medium text-[#FAFAFA] transition-colors hover:border-white/25 hover:bg-[#27272A] disabled:opacity-50 lg:inline-flex"
                   >
                     {isConnecting ? 'Menghubungkan...' : 'Hubungkan'}
                   </button>
@@ -346,41 +490,90 @@ export default function App() {
             </div>
           </header>
 
-          {/* Expandable Inline Merchant EOA Switcher Strip */}
+          {/* Expandable Inline Merchant EOA Switcher + Saved Multi-Merchant Directory */}
           {isEditingMerchant && (
             <div className="border-b border-white/[0.08] bg-[#111113]">
-              <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
-                <div className="flex flex-1 items-center gap-2.5">
-                  <span className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-                    Target EOA Merchant
-                  </span>
-                  <input
-                    type="text"
-                    value={customMerchantInput}
-                    onChange={(e) => setCustomMerchantInput(e.target.value.trim())}
-                    placeholder="0x... (Alamat EOA Merchant Base Sepolia)"
-                    className="min-w-[240px] flex-1 rounded-md border border-white/[0.1] bg-[#09090B] px-3 py-1.5 font-mono text-xs text-[#FAFAFA] outline-none transition-colors focus:border-white/30"
-                  />
-                </div>
-                <div className="flex items-center gap-3">
-                  {isConfiguredAddress(activeMerchantAddress) && (
-                    <a
-                      href={getBaseScanAddressUrl(activeMerchantAddress)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-mono text-[11px] text-[#A1A1AA] transition-colors hover:text-[#FAFAFA]"
+              <div className="mx-auto max-w-6xl space-y-3 px-4 py-3 sm:px-6">
+                {savedMerchants.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
+                      Daftar Merchant Tersimpan:
+                    </span>
+                    {savedMerchants.map((merchant) => {
+                      const isCurrent =
+                        merchant.address.toLowerCase() === activeMerchantAddress.toLowerCase();
+                      return (
+                        <div
+                          key={merchant.address}
+                          className={`inline-flex items-center rounded-md border text-xs transition-colors ${
+                            isCurrent
+                              ? 'border-[#10B981]/50 bg-[#10B981]/10 text-[#FAFAFA]'
+                              : 'border-white/[0.08] bg-[#09090B] text-[#A1A1AA] hover:border-white/20 hover:text-[#FAFAFA]'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCustomMerchantInput(merchant.address);
+                              setIsEditingMerchant(false);
+                            }}
+                            className="inline-flex items-center gap-2 px-2.5 py-1"
+                          >
+                            {isCurrent && <span className="h-1.5 w-1.5 rounded-full bg-[#10B981]" />}
+                            <span className="font-medium">{merchant.label}</span>
+                            <span className="font-mono text-[11px] text-[#71717A]">
+                              {shortenAddress(merchant.address, 4)}
+                            </span>
+                          </button>
+                          {merchant.mode !== 'demo' && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveStoredMerchant(merchant.address)}
+                              title="Hapus dari daftar lokal"
+                              className="border-l border-white/[0.06] px-1.5 py-1 text-[#71717A] hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-1 items-center gap-2.5">
+                    <span className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
+                      Target EOA Merchant
+                    </span>
+                    <input
+                      type="text"
+                      value={customMerchantInput}
+                      onChange={(e) => setCustomMerchantInput(e.target.value.trim())}
+                      placeholder="0x... (Alamat EOA Merchant Base Sepolia)"
+                      className="min-w-[240px] flex-1 rounded-md border border-white/[0.1] bg-[#09090B] px-3 py-1.5 font-mono text-xs text-[#FAFAFA] outline-none transition-colors focus:border-white/30"
+                    />
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {isConfiguredAddress(activeMerchantAddress) && (
+                      <a
+                        href={getBaseScanAddressUrl(activeMerchantAddress)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-mono text-[11px] text-[#A1A1AA] transition-colors hover:text-[#FAFAFA]"
+                      >
+                        BaseScan
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingMerchant(false)}
+                      className="rounded-md border border-white/[0.1] px-2.5 py-1 text-xs text-[#A1A1AA] hover:border-white/20 hover:text-[#FAFAFA]"
                     >
-                      BaseScan
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setIsEditingMerchant(false)}
-                    className="rounded-md border border-white/[0.1] px-2.5 py-1 text-xs text-[#A1A1AA] hover:border-white/20 hover:text-[#FAFAFA]"
-                  >
-                    Selesai
-                  </button>
+                      Selesai
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -433,9 +626,12 @@ export default function App() {
           {activeTab === 'cashier' && (
             <QrisCashierTab
               merchantAddress={activeMerchantAddress}
+              merchantLabel={activeMerchantProfile?.label}
+              exchangeRateIDR={liveExchangeRateIDR}
               presetAmountIDR={cashierPresetIDR}
               onPaymentSuccess={handlePaymentSuccess}
               onSwitchToVault={() => setActiveTab('vault')}
+              onOpenOnboarding={() => setIsOnboardingModalOpen(true)}
             />
           )}
 
@@ -457,6 +653,17 @@ export default function App() {
           )}
         </main>
       )}
+
+      {/* Multi-Merchant EIP-7702 Self-Service Onboarding Modal */}
+      <MerchantOnboardingModal
+        isOpen={isOnboardingModalOpen}
+        onClose={() => setIsOnboardingModalOpen(false)}
+        merchantAccountImpl={
+          relayerHealth?.contracts?.merchantAccount7702 ?? resolvedContracts.merchantAccount7702
+        }
+        existingCount={savedMerchants.length}
+        onOnboardSuccess={handleMerchantOnboarded}
+      />
     </div>
   );
 }

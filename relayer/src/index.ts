@@ -1,6 +1,6 @@
 import express, { type Request, type Response } from 'express';
 import cors from 'cors';
-import { isAddress, formatEther, type Address } from 'viem';
+import { isAddress, formatEther, type Address, type Hex } from 'viem';
 import { z } from 'zod';
 import { config } from './config.js';
 import {
@@ -8,9 +8,12 @@ import {
   demoMerchantAccount,
   drawMerchantWorkingCapitalGasless,
   getRecentSimulations,
+  onboardMerchantGasless,
   publicClient,
   relayerAccount,
   resolveCreditLineAddress,
+  resolveStage7Addresses,
+  settleCrossCurrencyUsdcAndSplit,
   simulateQrisPaymentAndAutoSplit,
   simulateVaultYieldDistribution,
   withdrawOperationalGasless,
@@ -98,14 +101,79 @@ const drawCreditSchema = z.object({
     }),
 });
 
+const hexStringSchema = z
+  .string()
+  .refine((val): val is Hex => /^0x[0-9a-fA-F]+$/.test(val), {
+    message: 'Harus berupa string heksadesimal valid (0x...)',
+  });
+
+const onboardMerchantSchema = z.object({
+  mode: z.enum(['signed', 'burner', 'wallet-linked']).optional(),
+  label: z.string().max(64).optional(),
+  merchantAddress: z
+    .string()
+    .refine((val): val is Address => isAddress(val), {
+      message: 'merchantAddress harus berupa alamat Ethereum valid (0x...)',
+    })
+    .optional(),
+  ownerAddress: z
+    .string()
+    .refine((val): val is Address => isAddress(val), {
+      message: 'ownerAddress harus berupa alamat Ethereum valid (0x...)',
+    })
+    .optional(),
+  signedAuthorization: z
+    .object({
+      address: z
+        .string()
+        .refine((val): val is Address => isAddress(val))
+        .optional(),
+      contractAddress: z
+        .string()
+        .refine((val): val is Address => isAddress(val))
+        .optional(),
+      chainId: z.union([z.number(), z.string()]).transform((val) => Number(val)),
+      nonce: z.union([z.number(), z.string()]).transform((val) => Number(val)),
+      r: hexStringSchema,
+      s: hexStringSchema,
+      v: z.union([z.number(), z.string()]).transform((val) => Number(val)).optional(),
+      yParity: z.union([z.number(), z.string()]).transform((val) => Number(val)).optional(),
+    })
+    .optional(),
+  onboardingSignature: hexStringSchema.optional(),
+  deadline: z.union([z.number(), z.string()]).optional(),
+});
+
+const settleUsdcSchema = z.object({
+  merchantAddress: z
+    .string()
+    .refine((val): val is Address => isAddress(val), {
+      message: 'merchantAddress harus berupa alamat Ethereum valid (0x...)',
+    }),
+  amountUSDC: z
+    .union([z.number(), z.string()])
+    .transform((val) => Number(val))
+    .refine((val) => Number.isFinite(val) && val > 0, {
+      message: 'amountUSDC harus berupa angka positif lebih dari 0',
+    }),
+  minIdrxOut: z
+    .union([z.number(), z.string()])
+    .transform((val) => Number(val))
+    .refine((val) => Number.isFinite(val) && val >= 0, {
+      message: 'minIdrxOut harus berupa angka >= 0',
+    })
+    .optional(),
+});
+
 /**
  * GET /api/health
  */
 app.get('/api/health', async (_req: Request, res: Response) => {
   try {
-    const [balanceWei, creditResolution] = await Promise.all([
+    const [balanceWei, creditResolution, stage7Resolution] = await Promise.all([
       publicClient.getBalance({ address: relayerAccount.address }),
       resolveCreditLineAddress(),
+      resolveStage7Addresses(),
     ]);
 
     res.json({
@@ -116,9 +184,13 @@ app.get('/api/health', async (_req: Request, res: Response) => {
       relayerBalanceETH: formatEther(balanceWei),
       demoMerchantAddress: demoMerchantAccount?.address ?? null,
       supportsStage5: creditResolution.supportsStage5,
+      supportsStage7: stage7Resolution.supportsStage7,
+      exchangeRateIDR: stage7Resolution.exchangeRateIDR,
       contracts: {
         ...config.contracts,
         merchantCreditLine: creditResolution.creditLineAddress,
+        mockUsdc: stage7Resolution.mockUsdcAddress,
+        koraSwapRouter: stage7Resolution.swapRouterAddress,
       },
     });
   } catch (error) {
@@ -320,14 +392,85 @@ app.post('/api/credit/draw', async (req: Request, res: Response) => {
   }
 });
 
+/**
+ * STAGE 7: POST /api/merchant/onboard
+ * Self-service 1-click EIP-7702 delegation (Burner EOA / Connected Wallet / Signed Type 0x04 Auth).
+ */
+app.post('/api/merchant/onboard', async (req: Request, res: Response) => {
+  const parsed = onboardMerchantSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      error: 'Validasi payload merchant/onboard gagal',
+      details: parsed.error.flatten().fieldErrors,
+    });
+    return;
+  }
+
+  try {
+    const result = await onboardMerchantGasless(parsed.data);
+    res.status(200).json({
+      success: true,
+      isDelegated: result.isDelegated,
+      message: 'Delegasi EIP-7702 Type 0x04 berhasil diaktifkan di Base Sepolia (0 ETH Gas).',
+      data: result,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Gagal memproses onboarding EIP-7702 merchant';
+    console.error('[Merchant Onboard Error]', error);
+    res.status(500).json({
+      success: false,
+      error: message,
+    });
+  }
+});
+
+/**
+ * STAGE 7: POST /api/qris/settle-usdc
+ * Atomic Cross-Currency QRIS Settlement: USDC -> KoraSwapRouter -> IDRX -> 3-Vault Split.
+ */
+app.post('/api/qris/settle-usdc', async (req: Request, res: Response) => {
+  const parsed = settleUsdcSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      error: 'Validasi payload qris/settle-usdc gagal',
+      details: parsed.error.flatten().fieldErrors,
+    });
+    return;
+  }
+
+  try {
+    const result = await settleCrossCurrencyUsdcAndSplit({
+      merchantAddress: parsed.data.merchantAddress,
+      amountUSDC: parsed.data.amountUSDC,
+      minIdrxOut: parsed.data.minIdrxOut,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: 'Pembayaran lintas mata uang USDC berhasil dikonversi ke IDRX dan dibagi atomik ke 3 brankas.',
+      data: result,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Gagal memproses settlement lintas mata uang USDC';
+    console.error('[Settle USDC Error]', error);
+    res.status(500).json({
+      success: false,
+      error: message,
+    });
+  }
+});
+
 app.listen(config.port, () => {
   console.log('==============================================================');
-  console.log('  Meris Protocol (Kora-PayFi) EIP-7702 Relayer - Stage 5      ');
+  console.log('  Meris Protocol (Kora-PayFi) EIP-7702 Relayer - Stage 7      ');
   console.log('==============================================================');
   console.log(`Listening on       : http://localhost:${config.port}`);
   console.log(`Relayer Sponsor    : ${relayerAccount.address}`);
   console.log(`Demo Merchant EOA  : ${demoMerchantAccount?.address ?? '(tidak dikonfigurasi)'}`);
   console.log(`Merchant7702 Impl  : ${config.contracts.merchantAccount7702}`);
   console.log(`CreditLine Config  : ${config.contracts.merchantCreditLine ?? '(auto-detect on-chain)'}`);
+  console.log(`SwapRouter Config  : ${config.contracts.koraSwapRouter ?? '(auto-detect on-chain)'}`);
   console.log('==============================================================');
 });

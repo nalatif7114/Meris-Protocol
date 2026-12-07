@@ -22,6 +22,8 @@ export const ENV = {
     idrxSavingsVault: parseEnvAddress(import.meta.env.VITE_IDRX_SAVINGS_VAULT_ADDRESS as string | undefined),
     merchantAccount7702: parseEnvAddress(import.meta.env.VITE_MERCHANT_ACCOUNT_7702_ADDRESS as string | undefined),
     merchantCreditLine: parseEnvAddress(import.meta.env.VITE_MERCHANT_CREDIT_LINE_ADDRESS as string | undefined),
+    mockUsdc: parseEnvAddress(import.meta.env.VITE_MOCK_USDC_ADDRESS as string | undefined),
+    koraSwapRouter: parseEnvAddress(import.meta.env.VITE_KORA_SWAP_ROUTER_ADDRESS as string | undefined),
   },
 } as const;
 

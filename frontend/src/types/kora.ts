@@ -17,11 +17,23 @@ export interface SplitBreakdown {
   };
 }
 
+export interface CrossCurrencyDetails {
+  paymentCurrency: 'USDC';
+  amountUSDC: string;
+  exchangeRateIDR: string;
+  grossIDRXOut: string;
+  minIdrxOut: string;
+  routerAddress: Address;
+  usdcTokenAddress: Address;
+}
+
 export interface SplitTransactionItem {
   id: string;
   qrisReferenceId?: Hex;
   merchantAddress: Address;
   relayerAddress: Address;
+  paymentCurrency?: 'IDRX' | 'USDC';
+  crossCurrency?: CrossCurrencyDetails;
   mintTxHash?: Hex;
   splitTxHash: Hex;
   txType: 'eip7702' | 'eip1559' | 'onchain';
@@ -48,9 +60,46 @@ export interface RelayerHealthResponse {
   relayerBalanceETH: string;
   demoMerchantAddress: Address | null;
   supportsStage5?: boolean;
+  supportsStage7?: boolean;
+  exchangeRateIDR?: string;
   contracts?: {
+    merchantAccount7702?: Address | null;
     merchantCreditLine?: Address | null;
+    mockUsdc?: Address | null;
+    koraSwapRouter?: Address | null;
   };
+}
+
+export interface StoredMerchantProfile {
+  address: Address;
+  label: string;
+  mode: 'burner' | 'wallet-linked' | 'signed' | 'demo' | 'custom';
+  ownerAddress?: Address;
+  txHash?: Hex | null;
+  explorerUrl?: string | null;
+  createdAt: string;
+}
+
+export interface MerchantOnboardData {
+  merchantAddress: Address;
+  ownerAddress: Address;
+  label: string;
+  mode: 'signed' | 'burner' | 'wallet-linked';
+  isDelegated: boolean;
+  delegationDesignator: string;
+  txHash: Hex | null;
+  txType: 'eip7702' | 'already-delegated';
+  gasSponsoredBy: Address;
+  explorerUrl: string | null;
+  timestamp: string;
+}
+
+export interface MerchantOnboardResponse {
+  success: boolean;
+  isDelegated?: boolean;
+  message?: string;
+  data?: MerchantOnboardData;
+  error?: string;
 }
 
 export interface YieldSimulationData {

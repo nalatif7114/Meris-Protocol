@@ -68,6 +68,9 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
     bytes32 public constant SWEEP_CONFIGURATION_TYPEHASH = keccak256(
         "SweepConfiguration(address merchantEOA,uint256 opexCapIDR,bool autoSweepEnabled,uint256 nonce,uint256 deadline)"
     );
+    bytes32 public constant MERCHANT_ONBOARDING_TYPEHASH = keccak256(
+        "MerchantOnboarding(address merchantEOA,address owner,address relayer,uint64 expiry,uint256 nonce,uint256 deadline)"
+    );
 
     // =============================================================
     //                           IMMUTABLES
@@ -112,6 +115,8 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         uint256 totalSweptToVaultIDR;
         uint256 totalLoanRepaidIDR;
         address protocolCreditLine; // Hanya diisi pada storage singleton IMPLEMENTATION
+        // Slot +11 (Stage 7 Cross-Currency Swap Router wiring pada singleton IMPLEMENTATION)
+        address protocolSwapRouter;
     }
 
     struct SplitOutcome {
@@ -169,6 +174,15 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
 
     event ProtocolCreditLineConfigured(address indexed creditLine);
 
+    event ProtocolSwapRouterConfigured(address indexed swapRouter);
+
+    event IncomingQRISSettled(
+        address indexed merchantEOA,
+        address indexed payer,
+        uint256 amount,
+        bytes32 indexed qrisReferenceId
+    );
+
     event OperationalFundsWithdrawn(address indexed merchantEOA, address indexed recipient, uint256 amount);
 
     event NativeETHWithdrawn(address indexed merchantEOA, address indexed recipient, uint256 amount);
@@ -214,13 +228,16 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         MerchantStorage storage $ = _getMerchantStorage();
         address currentOwner = _resolveOwner($);
         if (msg.sender != currentOwner) {
-            address relayer = $.authorizedRelayer;
-            if (relayer == address(0) || msg.sender != relayer) {
-                revert UnauthorizedSplitExecutor(msg.sender);
-            }
-            uint64 expiry = $.relayerExpiry;
-            if (expiry != 0 && block.timestamp > expiry) {
-                revert RelayerSessionExpired(expiry, block.timestamp);
+            address swapRouter = activeSwapRouter();
+            if (swapRouter == address(0) || msg.sender != swapRouter) {
+                address relayer = $.authorizedRelayer;
+                if (relayer == address(0) || msg.sender != relayer) {
+                    revert UnauthorizedSplitExecutor(msg.sender);
+                }
+                uint64 expiry = $.relayerExpiry;
+                if (expiry != 0 && block.timestamp > expiry) {
+                    revert RelayerSessionExpired(expiry, block.timestamp);
+                }
             }
         }
         _;
@@ -276,6 +293,30 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         return MerchantAccount7702(payable(IMPLEMENTATION)).activeCreditLine();
     }
 
+    /**
+     * @notice Menghubungkan kontrak `KoraSwapRouter` pada singleton `IMPLEMENTATION` (Stage 7).
+     * @dev Hanya dapat dipanggil langsung pada alamat `IMPLEMENTATION` oleh `PROTOCOL_DEPLOYER`.
+     */
+    function setProtocolSwapRouter(address swapRouter_) external {
+        if (address(this) != IMPLEMENTATION) revert MustCallOnImplementationSingleton();
+        if (msg.sender != PROTOCOL_DEPLOYER) revert UnauthorizedProtocolDeployer(msg.sender);
+        if (swapRouter_ == address(0)) revert ZeroAddress();
+
+        MerchantStorage storage $ = _getMerchantStorage();
+        $.protocolSwapRouter = swapRouter_;
+        emit ProtocolSwapRouterConfigured(swapRouter_);
+    }
+
+    /**
+     * @notice Mengembalikan alamat `KoraSwapRouter` aktif yang terdaftar pada singleton protokol.
+     */
+    function activeSwapRouter() public view returns (address) {
+        if (address(this) == IMPLEMENTATION) {
+            return _getMerchantStorage().protocolSwapRouter;
+        }
+        return MerchantAccount7702(payable(IMPLEMENTATION)).activeSwapRouter();
+    }
+
     // =============================================================
     //                 INITIALIZATION & SESSION KEYS
     // =============================================================
@@ -292,6 +333,83 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         $.relayerExpiry = expiry_;
 
         emit MerchantAccountInitialized(address(this), address(this), relayer_, expiry_);
+    }
+
+    /**
+     * @notice Stage 7 Self-Service Activation: Mengaktifkan storage EOA merchant secara mandiri
+     *         di dalam transaksi delegasi EIP-7702 Type `0x04` tanpa memerlukan whitelist kontrak
+     *         maupun ETH di saldo EOA merchant.
+     * @dev Aman dipanggil secara permissionless karena hanya mematerialisasikan default `owner = address(this)`
+     *      apabila akun belum diinisialisasi (idempotent bila sudah diinisialisasi).
+     */
+    function activateSelfService() external onlyDelegated {
+        MerchantStorage storage $ = _getMerchantStorage();
+        if (!$.initialized) {
+            $.initialized = true;
+            $.owner = address(this);
+            emit MerchantAccountInitialized(address(this), address(this), address(0), 0);
+        }
+    }
+
+    /**
+     * @notice Stage 7 Gasless 1-Click Onboarding: Menginisialisasi kepemilikan EOA merchant dan session key
+     *         Relayer dalam 1 transaksi `Type 0x04` menggunakan tanda tangan EIP-712 tanpa pembayaran awal.
+     * @param owner_ Pemilik otoritatif brankas (gunakan `address(0)` atau `address(this)` untuk self-owned EOA).
+     * @param relayer_ Alamat Relayer yang diizinkan memicu auto-split.
+     * @param expiry_ Batas waktu sesi Relayer (`0` untuk sesi berkelanjutan hingga dicabut).
+     * @param deadline Batas kedaluwarsa tanda tangan EIP-712.
+     * @param merchantSignature Tanda tangan ECDSA dari pemilik EOA saat ini.
+     */
+    function initializeWithSig(
+        address owner_,
+        address relayer_,
+        uint64 expiry_,
+        uint256 deadline,
+        bytes calldata merchantSignature
+    ) external onlyDelegated nonReentrant {
+        if (block.timestamp > deadline) revert SignatureExpired(deadline, block.timestamp);
+        if (expiry_ != 0 && block.timestamp > expiry_) revert RelayerSessionExpired(expiry_, block.timestamp);
+
+        address resolvedTargetOwner = owner_ == address(0) ? address(this) : owner_;
+
+        MerchantStorage storage $ = _getMerchantStorage();
+        address currentOwner = _resolveOwner($);
+
+        uint256 currentNonce = $.sigNonce;
+        unchecked {
+            $.sigNonce = currentNonce + 1;
+        }
+
+        bytes32 structHash = keccak256(
+            abi.encode(
+                MERCHANT_ONBOARDING_TYPEHASH,
+                address(this),
+                resolvedTargetOwner,
+                relayer_,
+                expiry_,
+                currentNonce,
+                deadline
+            )
+        );
+        bytes32 digest = keccak256(abi.encodePacked("\x19\x01", domainSeparator(), structHash));
+        address signer = ECDSA.recover(digest, merchantSignature);
+        if (signer != currentOwner) revert InvalidMerchantSignature(signer);
+
+        bool wasInitialized = $.initialized;
+        address previousRelayer = $.authorizedRelayer;
+        $.initialized = true;
+        $.owner = resolvedTargetOwner;
+        $.authorizedRelayer = relayer_;
+        $.relayerExpiry = expiry_;
+
+        if (!wasInitialized) {
+            emit MerchantAccountInitialized(address(this), resolvedTargetOwner, relayer_, expiry_);
+        } else {
+            if (resolvedTargetOwner != currentOwner) {
+                emit OwnershipTransferred(address(this), currentOwner, resolvedTargetOwner);
+            }
+            emit AuthorizedRelayerUpdated(address(this), previousRelayer, relayer_, expiry_);
+        }
     }
 
     /**
@@ -363,6 +481,26 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         returns (SplitOutcome memory outcome)
     {
         MerchantStorage storage $ = _getMerchantStorage();
+        return _executeSplit(amount, $);
+    }
+
+    /**
+     * @notice Stage 7 Self-Service Incoming QRIS Settlement: Menarik `amount` `MockIDRX` baru dari pembayar/Relayer
+     *         ke EOA merchant yang telah terdelegasi EIP-7702 dan langsung membagi dana baru tersebut secara atomik.
+     * @dev Memungkinkan EOA mana pun yang baru menandatangani delegasi EIP-7702 Type `0x04` langsung menerima
+     *      settlement QRIS tanpa whitelist maupun pre-registrasi session key, sementara saldo OpEx 20% yang
+     *      sudah mengendap di EOA tetap terlindungi penuh.
+     */
+    function settleIncomingIDRX(uint256 amount, bytes32 qrisReferenceId)
+        external
+        onlyDelegated
+        nonReentrant
+        returns (SplitOutcome memory outcome)
+    {
+        if (amount < MIN_SPLIT_AMOUNT) revert AmountTooSmall(amount, MIN_SPLIT_AMOUNT);
+        MerchantStorage storage $ = _getMerchantStorage();
+        IDRX.safeTransferFrom(msg.sender, address(this), amount);
+        emit IncomingQRISSettled(address(this), msg.sender, amount, qrisReferenceId);
         return _executeSplit(amount, $);
     }
 
@@ -638,6 +776,12 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
 
     function _executeSplit(uint256 amount, MerchantStorage storage $) private returns (SplitOutcome memory out) {
         if (amount < MIN_SPLIT_AMOUNT) revert AmountTooSmall(amount, MIN_SPLIT_AMOUNT);
+
+        if (!$.initialized) {
+            $.initialized = true;
+            $.owner = address(this);
+            emit MerchantAccountInitialized(address(this), address(this), $.authorizedRelayer, $.relayerExpiry);
+        }
 
         uint256 balanceBefore = IDRX.balanceOf(address(this));
         if (balanceBefore < amount) revert InsufficientIDRXBalance(balanceBefore, amount);
