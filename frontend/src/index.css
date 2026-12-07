@@ -2,149 +2,755 @@
 @tailwind components;
 @tailwind utilities;
 
+/* =========================================================================
+   DESIGN-TASTE-FRONTEND SYSTEM TOKENS (Geist + Geist Mono · Fintech Sharp)
+   ========================================================================= */
+:root {
+  /* Ground hierarchy (92%+ neutral interface, never pure #000) */
+  --g-main: #0b0b0d;
+  --g-alt: #131316;
+  --g-panel: #1b1c20;
+  --g-lit: #21252b;
+  --g-dark: #08080a;
+
+  /* Ink & contrast (>= 7:1 reading text, >= 4.5:1 labels/meta) */
+  --ink: #f4f4f6;
+  --c-text: #dcdce2;
+  --muted: #9696a3;
+  --line: rgba(244, 244, 246, 0.1);
+  --line-strong: rgba(244, 244, 246, 0.2);
+
+  /* Single protocol accent (used under 3% of screen: primary action, focus, active state) */
+  --action: #10b981;
+  --action-hover: #27c48f;
+  --action-ink: #06120d;
+  --warn: #e5a024;
+
+  /* Rhythm & container geometry (equal left & right edges, 1280 max wrap) */
+  --nav: 72px;
+  --padt: 120px;
+  --padb: 72px;
+  --gut: 80px;
+  --btn-h: 44px;
+
+  /* Radius scale: sharp fintech (6 / 8 / 12) */
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-btn: 8px;
+
+  /* Typography scale & weights (500 display, 400/500 text, never 700/800) */
+  --display-weight: 500;
+  --t-h1: clamp(38px, 4.2vw + 14px, 64px);
+  --t-h2: clamp(30px, 2.4vw + 14px, 46px);
+  --t-h3: clamp(22px, 1.1vw + 16px, 28px);
+  --t-lead: clamp(18px, 0.35vw + 16px, 20px);
+  --t-card: clamp(18px, 0.25vw + 17px, 20px);
+  --t-body: 16px;
+  --t-small: 14px;
+  --t-label: 13px;
+  --t-stat: clamp(28px, 1.5vw + 20px, 38px);
+
+  /* Motion tokens (motion.md) */
+  --m-in: 150ms;
+  --m-out: 120ms;
+  --m-press: 90ms;
+  --m-slide: 240ms;
+  --m-cycle: 3.2s;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --m-ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (max-width: 1023px) {
+  :root {
+    --gut: 48px;
+  }
+}
+
+@media (max-width: 639px) {
+  :root {
+    --nav: 56px;
+    --padt: 96px;
+    --padb: 48px;
+    --gut: 24px;
+  }
+}
+
 @layer base {
+  * {
+    box-sizing: border-box;
+  }
+
   html {
-    scroll-behavior: smooth;
+    scroll-padding-top: 0;
+    scroll-behavior: auto;
   }
 
   html,
   body {
-    background-color: #09090b;
-    color: #fafafa;
-    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    margin: 0;
+    background-color: var(--g-main);
+    color: var(--ink);
+    font-family: 'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: var(--t-body);
+    line-height: 1.6;
+    font-weight: 400;
+    overflow-x: clip;
   }
 
-  /* Subtle dark monochrome scrollbars */
+  h1,
+  h2,
+  h3,
+  h4 {
+    margin: 0;
+    font-weight: var(--display-weight);
+    color: var(--ink);
+    hyphens: auto;
+  }
+
+  /* Instant, un-animated 2px focus ring in --action (system.md Access) */
+  :focus-visible {
+    outline: 2px solid var(--action);
+    outline-offset: 2px;
+    transition: none !important;
+  }
+
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
   }
   ::-webkit-scrollbar-track {
-    background: #09090b;
+    background: var(--g-main);
   }
   ::-webkit-scrollbar-thumb {
-    background: #27272a;
+    background: #27272d;
     border-radius: 3px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: #3f3f46;
+    background: #3b3b44;
   }
 
-  /* Precision fintech range slider */
+  /* Precision range slider */
   input[type='range'].kora-slider {
     -webkit-appearance: none;
     appearance: none;
     background: transparent;
+    height: 32px;
+    cursor: pointer;
   }
 
   input[type='range'].kora-slider::-webkit-slider-runnable-track {
     height: 4px;
-    border-radius: 9999px;
-    background: rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    background: rgba(244, 244, 246, 0.14);
   }
 
   input[type='range'].kora-slider::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
-    margin-top: -6px;
-    height: 16px;
-    width: 16px;
-    border-radius: 9999px;
-    background: #10b981;
-    border: 2px solid #09090b;
-    box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.55);
-    cursor: pointer;
-    transition: transform 140ms ease, background-color 140ms ease;
+    margin-top: -8px;
+    height: 20px;
+    width: 20px;
+    border-radius: 999px;
+    background: var(--ink);
+    border: 3px solid var(--g-main);
+    box-shadow: 0 0 0 1px rgba(244, 244, 246, 0.35);
+    transition: transform var(--m-in) var(--ease), background-color var(--m-in) var(--ease);
   }
 
   input[type='range'].kora-slider::-webkit-slider-thumb:hover {
-    transform: scale(1.12);
-    background: #34d399;
+    background: var(--action);
+    transform: scale(1.08);
   }
 
   input[type='range'].kora-slider::-moz-range-track {
     height: 4px;
-    border-radius: 9999px;
-    background: rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    background: rgba(244, 244, 246, 0.14);
   }
 
   input[type='range'].kora-slider::-moz-range-thumb {
-    height: 16px;
-    width: 16px;
-    border-radius: 9999px;
-    background: #10b981;
-    border: 2px solid #09090b;
+    height: 20px;
+    width: 20px;
+    border-radius: 999px;
+    background: var(--ink);
+    border: 3px solid var(--g-main);
     cursor: pointer;
   }
 }
 
-@layer utilities {
-  .tabular-nums {
-    font-variant-numeric: tabular-nums;
-  }
+/* =========================================================================
+   LAYOUT, TYPOGRAPHY, CARDS & RULED LEDGERS (layout-v4.md, system.md, cards.md)
+   ========================================================================= */
 
-  .terminal-surface {
-    background-color: #111113;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-  }
+.kora-wrap {
+  width: min(100% - 2 * var(--gut), 1280px);
+  margin-inline: auto;
+}
 
-  .terminal-surface-hover {
-    background-color: #111113;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    transition: border-color 180ms ease, background-color 180ms ease;
-  }
+.kora-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 24px;
+}
 
-  .terminal-surface-hover:hover {
-    border-color: rgba(255, 255, 255, 0.2);
-  }
-
-  .overview-atmosphere {
-    background-image: radial-gradient(
-        ellipse 80% 50% at 50% -20%,
-        rgba(16, 185, 129, 0.12),
-        transparent 70%
-      ),
-      radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px);
-    background-size: 100% 720px, 24px 24px;
-    background-repeat: no-repeat, repeat;
-    background-position: top center, top left;
-  }
-
-  .marquee-mask {
-    mask-image: linear-gradient(to right, transparent, black 10%, black 90%, transparent);
-    -webkit-mask-image: linear-gradient(to right, transparent, black 10%, black 90%, transparent);
-  }
-
-  .bento-spotlight {
-    background: radial-gradient(420px circle at 100% 0%, rgba(16, 185, 129, 0.09), transparent 60%);
-  }
-
-  /* Perforated physical receipt divider */
-  .receipt-perforation {
-    background-image: linear-gradient(to right, #d4d4d8 50%, transparent 50%);
-    background-position: center;
-    background-size: 10px 1px;
-    background-repeat: repeat-x;
+@media (max-width: 639px) {
+  .kora-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
   }
 }
 
-/* Unlayered marquee animation so Tailwind/PostCSS never purges or overrides it */
-@keyframes kora-marquee {
+/* Skip link: out of flow until first Tab, then appears over logo (system.md Base) */
+.skip-link {
+  position: fixed;
+  top: 14px;
+  left: var(--gut);
+  z-index: 60;
+  padding: 10px 16px;
+  border-radius: var(--r-btn);
+  background: var(--action);
+  color: var(--action-ink);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  transform: translateY(-160%);
+}
+
+.skip-link:focus-visible {
+  transform: translateY(0);
+}
+
+/* Fixed opaque header: 72px desktop / 56px mobile, 1px bottom hairline, zero blur */
+.kora-nav {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  height: var(--nav);
+  background-color: var(--g-main);
+  border-bottom: 1px solid var(--line);
+}
+
+/* Full-screen section discipline for Product Overview (layout-v4.md §2) */
+.kora-section {
+  position: relative;
+  min-height: 100svh;
+  padding-top: var(--padt);
+  padding-bottom: var(--padb);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+
+.kora-section--hero {
+  min-height: 100svh;
+  padding-top: calc(var(--nav) + 48px);
+  padding-bottom: 64px;
+}
+
+@media (max-width: 639px) {
+  .kora-section--hero {
+    padding-top: calc(var(--nav) + 32px);
+    padding-bottom: 32px;
+  }
+}
+
+.ground-surface {
+  background-color: var(--g-alt);
+}
+
+.ground-inverse {
+  background-color: var(--g-dark);
+}
+
+/* Dealt Type Scale */
+.t-h1 {
+  font-size: var(--t-h1);
+  line-height: 1.05;
+  letter-spacing: -0.038em;
+  font-weight: 500;
+}
+
+.t-h2 {
+  font-size: var(--t-h2);
+  line-height: 1.1;
+  letter-spacing: -0.032em;
+  font-weight: 500;
+}
+
+.t-h3 {
+  font-size: var(--t-h3);
+  line-height: 1.22;
+  letter-spacing: -0.022em;
+  font-weight: 500;
+}
+
+.t-lead {
+  font-size: var(--t-lead);
+  line-height: 1.55;
+  color: var(--c-text);
+  max-width: 58ch;
+}
+
+.t-card-title {
+  font-size: var(--t-card);
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.t-body {
+  font-size: var(--t-body);
+  line-height: 1.6;
+  color: var(--c-text);
+  max-width: 62ch;
+}
+
+.t-label {
+  font-size: var(--t-label);
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.t-stat {
+  font-size: var(--t-stat);
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* =========================================================================
+   ONE BUTTON PAIR & MOTION LAYER (system.md & motion.md)
+   ========================================================================= */
+
+.kora-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--btn-h);
+  padding: 0 24px;
+  border-radius: var(--r-btn);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--m-out) var(--ease),
+    border-color var(--m-out) var(--ease),
+    color var(--m-out) var(--ease),
+    transform var(--m-out) var(--ease);
+}
+
+.kora-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  transform: none !important;
+}
+
+.kora-btn--primary {
+  background-color: var(--action);
+  color: var(--action-ink);
+  border: 1px solid transparent;
+}
+
+.kora-btn--ink {
+  background-color: var(--ink);
+  color: var(--g-main);
+  border: 1px solid transparent;
+}
+
+.kora-btn--secondary {
+  background-color: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+}
+
+.kora-btn--xl {
+  min-height: 76px;
+  width: 100%;
+  padding: 0 32px;
+  border-radius: var(--r-lg);
+  font-size: clamp(20px, 1.4vw + 14px, 28px);
+  letter-spacing: -0.02em;
+  justify-content: space-between;
+}
+
+@media (max-width: 639px) {
+  .kora-btn--xl {
+    min-height: 52px;
+    font-size: 18px;
+    padding: 0 24px;
+  }
+}
+
+.m-arrow {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  transition: transform var(--m-out) var(--ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kora-btn:not(:disabled):hover {
+    transform: translateY(-1px);
+    transition-duration: var(--m-in);
+  }
+
+  .kora-btn--xl:not(:disabled):hover {
+    transform: translateY(-2px);
+  }
+
+  .kora-btn--primary:not(:disabled):hover {
+    background-color: var(--action-hover);
+  }
+
+  .kora-btn--ink:not(:disabled):hover {
+    background-color: #e2e2e8;
+  }
+
+  .kora-btn--secondary:not(:disabled):hover {
+    background-color: rgba(244, 244, 246, 0.05);
+    border-color: rgba(244, 244, 246, 0.34);
+  }
+
+  .kora-btn:not(:disabled):hover .m-arrow,
+  .kora-link:hover .m-arrow {
+    transform: translateX(3px);
+    transition-duration: var(--m-in);
+  }
+}
+
+.kora-btn:not(:disabled):active {
+  transform: translateY(1px) scale(0.985);
+  transition-duration: var(--m-press);
+}
+
+/* Drawn underline links (motion.md) */
+.kora-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+  padding-bottom: 2px;
+}
+
+.kora-link::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--line-strong);
+}
+
+.kora-link::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--ink);
+  transform: scaleX(0);
+  transform-origin: right center;
+  transition: transform var(--m-out) var(--ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kora-link:hover::after {
+    transform: scaleX(1);
+    transform-origin: left center;
+    transition-duration: var(--m-in);
+  }
+}
+
+.kora-nav-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+  background: transparent;
+  border: 0;
+  padding: 0 2px;
+  cursor: pointer;
+  transition: color var(--m-out) var(--ease);
+}
+
+.kora-nav-link::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  height: 1px;
+  background: var(--ink);
+  transform: scaleX(0);
+  transform-origin: right center;
+  transition: transform var(--m-out) var(--ease);
+}
+
+.kora-nav-link[aria-current='page'] {
+  color: var(--ink);
+}
+
+.kora-nav-link[aria-current='page']::after {
+  height: 2px;
+  background: var(--ink);
+  transform: scaleX(1);
+  transition: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kora-nav-link:not([aria-current='page']):hover {
+    color: var(--ink);
+    transition-duration: var(--m-in);
+  }
+  .kora-nav-link:not([aria-current='page']):hover::after {
+    transform: scaleX(1);
+    transform-origin: left center;
+    transition-duration: var(--m-in);
+  }
+}
+
+/* Surface Panels & Cards (Max 2 Boxes Deep: Ground -> Panel, never nested card-in-card) */
+.kora-panel {
+  background-color: var(--g-alt);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+
+.kora-card-link {
+  background-color: var(--g-alt);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  transition:
+    transform 180ms var(--ease),
+    border-color 180ms var(--ease),
+    box-shadow 180ms var(--ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kora-card-link:hover {
+    transform: translateY(-2px);
+    border-color: var(--line-strong);
+    box-shadow: 0 12px 24px rgba(0, 0, 0, 0.24);
+  }
+}
+
+/* Lit visual stage behind UI fragments (cards.md §Grounds: clearly lighter than card) */
+.kora-lit-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  background: radial-gradient(
+      110% 90% at 18% 12%,
+      rgba(44, 62, 58, 0.55) 0%,
+      rgba(27, 30, 36, 0.92) 58%,
+      #16181d 100%
+    );
+  border: 1px solid rgba(244, 244, 246, 0.11);
+}
+
+.kora-stage-fade-b::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 64px;
+  background: linear-gradient(to bottom, transparent, #16181d);
+  pointer-events: none;
+}
+
+/* App-Frame: Full-width two-pane product window across .kora-wrap (sections-library.md §app-frame) */
+.kora-app-frame {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  background-color: #17181c;
+  border: 1px solid rgba(244, 244, 246, 0.12);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+
+.kora-app-pane {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.kora-app-pane + .kora-app-pane {
+  border-left: 1px solid var(--line);
+}
+
+@media (max-width: 1023px) {
+  .kora-app-frame {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kora-app-pane + .kora-app-pane {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* Ruled Ledger Rows (system.md §Cards, lists and forms: each row closes with a 1px rule) */
+.kora-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.kora-rows > * {
+  border-bottom: 1px solid var(--line);
+}
+
+/* Accessible Form Controls: 48px height, 16px input text so phones never zoom (system.md §Forms) */
+.kora-field-label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.kora-input {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 16px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-strong);
+  background-color: var(--g-main);
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.4;
+  transition:
+    border-color 140ms var(--ease),
+    box-shadow 140ms var(--ease);
+}
+
+.kora-input::placeholder {
+  color: #5b5b66;
+}
+
+.kora-input:focus {
+  outline: none;
+  border-color: var(--action);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+}
+
+.kora-input[aria-invalid='true'] {
+  border-color: #f43f5e;
+}
+
+/* Hero load-once entrance (motion.md §The hero's entrance: ~1.05s settle, never on scroll) */
+@keyframes koraHeroRise {
   0% {
-    transform: translate3d(0, 0, 0);
+    opacity: 0;
+    transform: translateY(12px);
   }
   100% {
-    transform: translate3d(-50%, 0, 0);
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
-.kora-marquee-track {
-  display: flex;
-  width: max-content;
-  will-change: transform;
-  animation: kora-marquee 28s linear infinite;
+@keyframes koraHeroVisualSettle {
+  0% {
+    transform: scale(0.985);
+  }
+  100% {
+    transform: scale(1);
+  }
 }
 
-.kora-marquee-wrapper:hover .kora-marquee-track {
+.kora-enter-1 {
+  animation: koraHeroRise 620ms var(--m-ease-enter) both;
+}
+
+.kora-enter-2 {
+  animation: koraHeroRise 520ms var(--m-ease-enter) 110ms both;
+}
+
+.kora-enter-3 {
+  animation: koraHeroRise 520ms var(--m-ease-enter) 190ms both;
+}
+
+.kora-enter-visual {
+  animation: koraHeroVisualSettle 880ms var(--m-ease-enter) both;
+}
+
+/* Diagram pulse loop (3.2s cycle, pausable via .is-paused per motion.md) */
+@keyframes koraLanePulse {
+  0% {
+    stroke-dashoffset: 120;
+    opacity: 0.2;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.2;
+  }
+}
+
+.kora-pulse-line {
+  stroke-dasharray: 22 98;
+  animation: koraLanePulse var(--m-cycle) linear infinite;
+}
+
+.is-paused .kora-pulse-line {
   animation-play-state: paused;
+}
+
+/* Physical Thermal Receipt Perforation */
+.receipt-perforation {
+  background-image: linear-gradient(to right, #d4d4d8 50%, transparent 50%);
+  background-position: center;
+  background-size: 10px 1px;
+  background-repeat: repeat-x;
+}
+
+/* Reduced Motion Guarantee (motion.md: everything rests, nothing stays hidden) */
+@media (prefers-reduced-motion: reduce) {
+  .kora-enter-1,
+  .kora-enter-2,
+  .kora-enter-3,
+  .kora-enter-visual,
+  .kora-pulse-line {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+
+  .kora-btn,
+  .kora-card-link,
+  .kora-link::after,
+  .kora-nav-link::after,
+  .m-arrow {
+    transition-duration: 0ms !important;
+    transform: none !important;
+  }
 }

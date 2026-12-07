@@ -2,8 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertTriangle,
-  ArrowLeftRight,
-  ArrowRight,
   CheckCircle2,
   ExternalLink,
   Globe,
@@ -39,6 +37,24 @@ const DEFAULT_FX_RATE_IDR = 16_000;
 function formatCleanUsdcInput(val: number): string {
   if (!Number.isFinite(val) || val <= 0) return '';
   return Number(val.toFixed(4)).toString();
+}
+
+function DrawnArrow() {
+  return (
+    <svg
+      className="m-arrow"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 8h10" />
+      <path d="M9 4l4 4-4 4" />
+    </svg>
+  );
 }
 
 export function QrisCashierTab({
@@ -140,8 +156,8 @@ export function QrisCashierTab({
     if (effectiveIdrAmount <= 0) {
       setErrorMessage(
         currency === 'USDC'
-          ? 'Masukkan nominal pembayaran USDC yang valid (> $0.00).'
-          : 'Masukkan nominal transaksi Rupiah yang valid (> Rp 0).'
+          ? 'Masukkan nominal pembayaran USDC lebih dari $0.00.'
+          : 'Masukkan nominal tagihan Rupiah lebih dari Rp 0.'
       );
       return;
     }
@@ -153,8 +169,8 @@ export function QrisCashierTab({
     const isUsdcMode = currency === 'USDC';
     setStatusMessage(
       isUsdcMode
-        ? '1/2 Menjalankan Faucet USDC & Atomic Swap USDC -> IDRX via KoraSwapRouter...'
-        : '1/2 Mencetak MockIDRX & mengirim transaksi EIP-7702 Gasless via Relayer...'
+        ? 'Menjalankan faucet USDC, konversi KoraSwapRouter, dan pembagian 3 brankas...'
+        : 'Mencetak IDRX dan mengirim transaksi pembagian EIP-7702 via Relayer...'
     );
 
     try {
@@ -183,16 +199,12 @@ export function QrisCashierTab({
         throw new Error(
           payload.error ||
             (isUsdcMode
-              ? 'Gagal memproses settlement lintas mata uang USDC di Relayer.'
+              ? 'Gagal memproses pembayaran lintas mata uang USDC di Relayer.'
               : 'Gagal memproses simulasi pembayaran QRIS di Relayer.')
         );
       }
 
-      setStatusMessage(
-        isUsdcMode
-          ? '2/2 Atomic Swap USDC -> IDRX & Split 3 Brankas terkonfirmasi di Base Sepolia.'
-          : '2/2 Terkonfirmasi di Base Sepolia. Dana terbagi atomik ke 3 kantong.'
-      );
+      setStatusMessage(null);
       setLastResult(payload.data);
       setInvoiceSeed(Math.floor(100000 + Math.random() * 900000));
       onPaymentSuccess(payload.data);
@@ -206,99 +218,91 @@ export function QrisCashierTab({
   }
 
   const hasAmount = effectiveIdrAmount > 0;
-  const displayMerchantName = (merchantLabel || 'WARUNG KOPI NUSANTARA').toUpperCase();
+  const displayMerchantName = merchantLabel || 'Warung Kopi Nusantara';
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-      {/* Left Column: Terminal Amount Entry, Currency Switcher & Atomic Split Allocation */}
-      <div className="space-y-4 lg:col-span-7">
-        <section className="rounded-xl border border-white/[0.08] bg-[#111113] p-6">
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/[0.06] pb-4">
-            <div>
-              <p className="font-mono text-[11px] uppercase tracking-widest text-[#71717A]">
-                POS Settlement Terminal
-              </p>
-              <h1 className="mt-1 text-lg font-semibold tracking-tight text-[#FAFAFA]">
-                Kasir QRIS Dinamis
-              </h1>
-            </div>
-            <div className="flex items-center gap-2">
-              {onOpenOnboarding && (
-                <button
-                  type="button"
-                  onClick={onOpenOnboarding}
-                  className="inline-flex items-center gap-1 rounded border border-white/[0.1] bg-[#09090B] px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-wider text-[#A1A1AA] transition-colors hover:border-white/25 hover:text-[#FAFAFA]"
-                >
-                  <Plus className="h-3 w-3" />
-                  <span>Ganti / Buat Kasir</span>
-                </button>
-              )}
-              <span className="rounded border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-wider text-[#10B981]">
-                EIP-7702 · 0 ETH Gas
-              </span>
-            </div>
+    <div className="kora-grid items-start gap-y-12">
+      {/* =================================================================== */}
+      {/* LEFT 7 COLUMNS: OPEN CASHIER WORKSPACE (Zero Nested Box Clutter)    */}
+      {/* =================================================================== */}
+      <div className="space-y-10 lg:col-span-7">
+        {/* Heading & Quick Cashier Switch */}
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--line)] pb-6">
+          <div>
+            <h1 className="t-h3">Kasir QRIS dinamis</h1>
+            <p className="mt-1.5 text-[16px] text-[var(--muted)]">
+              Terima pembayaran domestik IDRX atau USDC turis dengan biaya gas 0 ETH.
+            </p>
           </div>
 
-          {/* Stage 7: Payment Currency Switcher (IDRX Domestik vs USDC Tourist Pay) */}
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.08] bg-[#09090B] p-1.5">
-            <div className="grid flex-1 grid-cols-2 gap-1">
+          {onOpenOnboarding && (
+            <button
+              type="button"
+              onClick={onOpenOnboarding}
+              className="kora-btn kora-btn--secondary !px-4 text-[14px]"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Ganti atau buat kasir</span>
+            </button>
+          )}
+        </div>
+
+        {/* Stage 7 Currency Switcher (44px accessible tablist) */}
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div
+              role="tablist"
+              aria-label="Mata uang pembayaran pelanggan"
+              className="inline-grid grid-cols-2 gap-1 rounded-[var(--r-btn)] border border-[var(--line-strong)] bg-[var(--g-alt)] p-1"
+            >
               <button
                 type="button"
+                role="tab"
+                aria-selected={currency === 'IDRX'}
                 disabled={isSubmitting}
                 onClick={() => handleCurrencyChange('IDRX')}
-                className={`flex items-center justify-center gap-2 rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                className={`min-h-[40px] rounded-[6px] px-4 text-[14px] font-medium transition-colors ${
                   currency === 'IDRX'
-                    ? 'bg-[#FAFAFA] font-semibold text-[#09090B]'
-                    : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
+                    ? 'bg-[var(--ink)] text-[var(--g-main)]'
+                    : 'text-[var(--muted)] hover:text-[var(--ink)]'
                 }`}
               >
-                <span className="font-mono text-[11px]">IDRX</span>
-                <span className="hidden sm:inline">Domestik (Rp)</span>
+                IDRX domestik (Rp)
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={currency === 'USDC'}
                 disabled={isSubmitting}
                 onClick={() => handleCurrencyChange('USDC')}
-                className={`flex items-center justify-center gap-2 rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-[6px] px-4 text-[14px] font-medium transition-colors ${
                   currency === 'USDC'
-                    ? 'bg-[#10B981] font-semibold text-[#09090B]'
-                    : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
+                    ? 'bg-[var(--action)] text-[var(--action-ink)]'
+                    : 'text-[var(--muted)] hover:text-[var(--ink)]'
                 }`}
               >
-                <Globe className="h-3.5 w-3.5" />
-                <span className="font-mono text-[11px]">USDC</span>
-                <span className="hidden sm:inline">Tourist Pay</span>
+                <Globe className="h-4 w-4" />
+                <span>USDC Tourist Pay</span>
               </button>
             </div>
 
-            {currency === 'USDC' && (
-              <div className="flex items-center gap-1.5 rounded border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-1.5 font-mono text-[10px] tabular-nums text-[#10B981]">
-                <ArrowLeftRight className="h-3 w-3" />
-                <span>1 USDC = {formatIDR(effectiveRate, false)}</span>
-              </div>
-            )}
+            <span className="font-mono text-[14px] tabular-nums text-[var(--muted)]">
+              {currency === 'USDC'
+                ? `Kurs router: 1 USDC = ${formatIDR(effectiveRate, false)}`
+                : '1 IDRX = Rp 1'}
+            </span>
           </div>
 
-          {/* Amount Input (IDR or USDC) */}
-          <div className="mt-5">
-            <div className="mb-2 flex items-center justify-between">
-              <label
-                htmlFor="qris-amount"
-                className="font-mono text-[11px] uppercase tracking-wider text-[#A1A1AA]"
-              >
-                {currency === 'USDC'
-                  ? 'Nominal Tagihan Turis (USDC)'
-                  : 'Nominal Tagihan Domestik (IDR)'}
-              </label>
-              <span className="font-mono text-[11px] tabular-nums text-[#71717A]">
-                {currency === 'USDC'
-                  ? `Kurs On-Chain: 1 USDC = ${formatIDR(effectiveRate, false)}`
-                  : '1 IDRX = Rp 1'}
-              </span>
-            </div>
+          {/* Tagihan Input Field */}
+          <div className="mt-6">
+            <label htmlFor="qris-amount" className="kora-field-label">
+              {currency === 'USDC'
+                ? 'Nominal tagihan pelanggan (USDC)'
+                : 'Nominal tagihan pelanggan (Rupiah)'}
+            </label>
 
             <div className="relative">
-              <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 font-mono text-lg font-medium text-[#71717A]">
+              <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 font-mono text-[20px] text-[var(--muted)]">
                 {currency === 'USDC' ? '$' : 'Rp'}
               </span>
               {currency === 'USDC' ? (
@@ -311,9 +315,9 @@ export function QrisCashierTab({
                     onChange={(e) => handleUsdcInputChange(e.target.value)}
                     placeholder="10.00"
                     disabled={isSubmitting}
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#09090B] py-4 pl-10 pr-20 font-mono text-3xl font-semibold tracking-tight tabular-nums text-[#FAFAFA] outline-none transition-colors placeholder:text-[#3F3F46] focus:border-[#10B981] disabled:opacity-50"
+                    className="kora-input !min-h-[60px] !pl-11 !pr-20 font-mono !text-[28px] font-medium tabular-nums"
                   />
-                  <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 rounded border border-white/[0.08] bg-[#111113] px-2 py-1 font-mono text-xs font-semibold text-[#10B981]">
+                  <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-[14px] font-medium text-[var(--muted)]">
                     USDC
                   </span>
                 </>
@@ -326,13 +330,13 @@ export function QrisCashierTab({
                   onChange={(e) => setAmountInput(e.target.value.replace(/[^0-9]/g, ''))}
                   placeholder="160.000"
                   disabled={isSubmitting}
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#09090B] py-4 pl-14 pr-4 font-mono text-3xl font-semibold tracking-tight tabular-nums text-[#FAFAFA] outline-none transition-colors placeholder:text-[#3F3F46] focus:border-[#10B981] disabled:opacity-50"
+                  className="kora-input !min-h-[60px] !pl-14 font-mono !text-[28px] font-medium tabular-nums"
                 />
               )}
             </div>
 
-            {/* Compact Monospace Presets */}
-            <div className="mt-3 flex flex-wrap gap-1.5">
+            {/* Preset Amount Buttons (40px tap targets) */}
+            <div className="mt-3 flex flex-wrap gap-2">
               {currency === 'USDC'
                 ? PRESET_AMOUNTS_USDC.map((presetUsdc) => {
                     const isSelected = Math.abs(numericUsdcAmount - presetUsdc) < 1e-6;
@@ -342,10 +346,10 @@ export function QrisCashierTab({
                         type="button"
                         disabled={isSubmitting}
                         onClick={() => setAmountInput(String(presetUsdc))}
-                        className={`rounded-md border px-3 py-1.5 font-mono text-xs tabular-nums transition-colors ${
+                        className={`min-h-[40px] rounded-[var(--r-btn)] px-3.5 font-mono text-[14px] tabular-nums transition-colors ${
                           isSelected
-                            ? 'border-[#10B981] bg-[#10B981] font-semibold text-[#09090B]'
-                            : 'border-white/[0.08] bg-[#09090B] text-[#A1A1AA] hover:border-white/20 hover:text-[#FAFAFA]'
+                            ? 'bg-[var(--ink)] font-medium text-[var(--g-main)]'
+                            : 'border border-[var(--line-strong)] text-[var(--c-text)] hover:border-[var(--ink)]'
                         }`}
                       >
                         ${presetUsdc} USDC
@@ -360,10 +364,10 @@ export function QrisCashierTab({
                         type="button"
                         disabled={isSubmitting}
                         onClick={() => setAmountInput(String(presetIdr))}
-                        className={`rounded-md border px-3 py-1.5 font-mono text-xs tabular-nums transition-colors ${
+                        className={`min-h-[40px] rounded-[var(--r-btn)] px-3.5 font-mono text-[14px] tabular-nums transition-colors ${
                           isSelected
-                            ? 'border-[#FAFAFA] bg-[#FAFAFA] font-semibold text-[#09090B]'
-                            : 'border-white/[0.08] bg-[#09090B] text-[#A1A1AA] hover:border-white/20 hover:text-[#FAFAFA]'
+                            ? 'bg-[var(--ink)] font-medium text-[var(--g-main)]'
+                            : 'border border-[var(--line-strong)] text-[var(--c-text)] hover:border-[var(--ink)]'
                         }`}
                       >
                         {formatIDR(presetIdr, false)}
@@ -372,245 +376,225 @@ export function QrisCashierTab({
                   })}
             </div>
 
-            {/* Live USDC -> IDRX Conversion Telemetry Strip */}
             {currency === 'USDC' && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#10B981]/25 bg-[#10B981]/[0.06] px-3.5 py-2.5 font-mono text-xs">
-                <div className="flex items-center gap-2 text-[#E4E4E7]">
-                  <span className="text-[#A1A1AA]">Atomic Swap KoraSwapRouter:</span>
-                  <span className="font-semibold text-[#10B981]">
-                    {formatIDR(effectiveIdrAmount, false)} IDRX
+              <p className="mt-3 text-[14px] text-[var(--c-text)]">
+                Konversi otomatis KoraSwapRouter:{' '}
+                <span className="font-mono font-medium tabular-nums text-[var(--action)]">
+                  {formatIDR(effectiveIdrAmount, false)} IDRX
+                </span>{' '}
+                <span className="text-[var(--muted)]">
+                  (batas minimum diterima {formatIDR(minIdrxAfterSlippage, false)}, toleransi 0,5%)
+                </span>
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Open Allocation Ledger (.kora-rows directly on ground, zero box-in-box) */}
+        <div className="border-t border-[var(--line)] pt-6">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[15px] font-medium text-[var(--ink)]">
+              Rincian pembagian otomatis ke tiga brankas
+            </h2>
+            <span className="font-mono text-[13px] tabular-nums text-[var(--muted)]">
+              2000 + 7950 + 50 = 10.000 bps
+            </span>
+          </div>
+
+          <div className="mt-4 flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--g-alt)]">
+            <div
+              style={{ width: hasAmount ? '20%' : '0%' }}
+              className="h-full bg-[var(--ink)] transition-all duration-300"
+            />
+            <div
+              style={{ width: hasAmount ? '78.5%' : '0%' }}
+              className="h-full border-l border-[var(--g-main)] bg-[var(--action)] transition-all duration-300"
+            />
+            <div
+              style={{ width: hasAmount ? '1.5%' : '0%' }}
+              className="h-full border-l border-[var(--g-main)] bg-[#E5A024] transition-all duration-300"
+            />
+          </div>
+
+          <dl className="kora-rows mt-4">
+            <div className="flex items-center justify-between py-3.5">
+              <dt className="flex items-center gap-2.5 text-[16px] text-[var(--c-text)]">
+                <span className="h-2.5 w-2.5 rounded-[2px] bg-[var(--ink)]" />
+                <span>Kas operasional cair di EOA (20%)</span>
+              </dt>
+              <dd className="font-mono text-[16px] font-medium tabular-nums text-[var(--ink)]">
+                {formatIDR(previewSplit.operational)}
+              </dd>
+            </div>
+
+            <div className="flex items-center justify-between py-3.5">
+              <dt className="flex items-center gap-2.5 text-[16px] text-[var(--c-text)]">
+                <span className="h-2.5 w-2.5 rounded-[2px] bg-[var(--action)]" />
+                <span>Tabungan berbunga ERC-4626 sIDRX (79,5%)</span>
+              </dt>
+              <dd className="font-mono text-[16px] font-medium tabular-nums text-[var(--action)]">
+                {formatIDR(previewSplit.savings)}
+              </dd>
+            </div>
+
+            <div className="flex items-center justify-between py-3.5">
+              <dt className="flex items-center gap-2.5 text-[16px] text-[var(--c-text)]">
+                <span className="h-2.5 w-2.5 rounded-[2px] bg-[#E5A024]" />
+                <span>Cadangan pajak PPh Final 30 hari (0,5%)</span>
+              </dt>
+              <dd className="font-mono text-[16px] font-medium tabular-nums text-[#E5A024]">
+                {formatIDR(previewSplit.tax)}
+              </dd>
+            </div>
+          </dl>
+
+          <div className="mt-6">
+            <button
+              type="button"
+              onClick={() => void handleSimulateCustomerPayment()}
+              disabled={isSubmitting || effectiveIdrAmount <= 0}
+              className="kora-btn kora-btn--primary !min-h-[48px] w-full text-[16px]"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>
+                    {currency === 'USDC'
+                      ? 'Menjalankan konversi USDC dan pembagian brankas...'
+                      : 'Menjalankan pembagian otomatis EIP-7702...'}
                   </span>
-                </div>
-                <span className="text-[11px] text-[#71717A]">
-                  Min. Diterima (0.5% Guard): {formatIDR(minIdrxAfterSlippage, false)}
-                </span>
-              </div>
+                </>
+              ) : currency === 'USDC' ? (
+                <>
+                  <span>Simulasikan turis bayar {formatUSDC(numericUsdcAmount)}</span>
+                  <DrawnArrow />
+                </>
+              ) : (
+                <>
+                  <span>Simulasikan pelanggan bayar {formatIDR(effectiveIdrAmount, false)}</span>
+                  <DrawnArrow />
+                </>
+              )}
+            </button>
+
+            {statusMessage && isSubmitting && (
+              <p
+                role="status"
+                className="mt-3 flex items-center gap-2.5 text-[14px] text-[var(--c-text)]"
+              >
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--action)]" />
+                <span>{statusMessage}</span>
+              </p>
+            )}
+
+            {errorMessage && (
+              <p
+                role="alert"
+                className="mt-3 flex items-start gap-2.5 text-[14px] text-rose-300"
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                <span>{errorMessage}</span>
+              </p>
             )}
           </div>
+        </div>
 
-          {/* Stacked Horizontal Allocation Bar + Precision Ledger Breakdown */}
-          <div className="mt-6 rounded-lg border border-white/[0.06] bg-[#09090B] p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <span className="font-mono text-[10px] uppercase tracking-widest text-[#71717A]">
-                Alokasi Atomik On-Chain (IDRX)
-              </span>
-              <span className="font-mono text-[10px] tabular-nums text-[#71717A]">
-                2000 + 7950 + 50 = 10,000 BPS
-              </span>
-            </div>
-
-            {/* Animated Stacked Bar (20% | 79.5% | 0.5%) */}
-            <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[#18181B]">
-              <div
-                style={{ width: hasAmount ? '20%' : '0%' }}
-                className="h-full bg-[#E4E4E7] transition-all duration-500 ease-out"
-                title="Operasional Cair: 20,0%"
-              />
-              <div
-                style={{ width: hasAmount ? '78.5%' : '0%' }}
-                className="h-full border-l border-[#09090B] bg-[#10B981] transition-all duration-500 ease-out"
-                title="Tabungan Yield sIDRX: 79,5%"
-              />
-              <div
-                style={{ width: hasAmount ? '1.5%' : '0%' }}
-                className="h-full border-l border-[#09090B] bg-[#F59E0B] transition-all duration-500 ease-out"
-                title="Escrow Pajak PPh Final: 0,5%"
-              />
-            </div>
-
-            <div className="mt-4 divide-y divide-white/[0.06] text-xs">
-              <div className="flex items-center justify-between py-2.5 first:pt-0">
-                <div className="flex items-center gap-2.5">
-                  <span className="h-2 w-2 rounded-sm bg-[#E4E4E7]" />
-                  <span className="text-[#E4E4E7]">Operasional Cair (EOA)</span>
-                  <span className="font-mono text-[10px] text-[#71717A]">20.0%</span>
-                </div>
-                <span className="font-mono font-medium tabular-nums text-[#FAFAFA]">
-                  {formatIDR(previewSplit.operational)}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between py-2.5">
-                <div className="flex items-center gap-2.5">
-                  <span className="h-2 w-2 rounded-sm bg-[#10B981]" />
-                  <span className="text-[#E4E4E7]">Tabungan Yield ERC-4626 (sIDRX)</span>
-                  <span className="font-mono text-[10px] text-[#10B981]">79.5%</span>
-                </div>
-                <span className="font-mono font-medium tabular-nums text-[#10B981]">
-                  {formatIDR(previewSplit.savings)}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between py-2.5 last:pb-0">
-                <div className="flex items-center gap-2.5">
-                  <span className="h-2 w-2 rounded-sm bg-[#F59E0B]" />
-                  <span className="text-[#E4E4E7]">Escrow Pajak PPh Final (30 Hari)</span>
-                  <span className="font-mono text-[10px] text-[#F59E0B]">0.5%</span>
-                </div>
-                <span className="font-mono font-medium tabular-nums text-[#F59E0B]">
-                  {formatIDR(previewSplit.tax)}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Primary Settlement Trigger */}
-          <button
-            type="button"
-            onClick={() => void handleSimulateCustomerPayment()}
-            disabled={isSubmitting || effectiveIdrAmount <= 0}
-            className="mt-5 flex w-full items-center justify-center gap-2 rounded-lg bg-[#10B981] px-5 py-3.5 text-sm font-semibold text-[#09090B] transition-colors hover:bg-[#34D399] disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            {isSubmitting ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>
-                  {currency === 'USDC'
-                    ? 'Menjalankan Atomic Swap USDC -> IDRX & Split...'
-                    : 'Menjalankan EIP-7702 Gasless Auto-Split...'}
-                </span>
-              </>
-            ) : currency === 'USDC' ? (
-              <>
-                <span>Simulasikan Turis Bayar</span>
-                <span className="font-mono tabular-nums">({formatUSDC(numericUsdcAmount)})</span>
-              </>
-            ) : (
-              <>
-                <span>Simulasikan Pelanggan Bayar</span>
-                <span className="font-mono tabular-nums">
-                  ({formatIDR(effectiveIdrAmount, false)})
-                </span>
-              </>
-            )}
-          </button>
-
-          {/* Inline Execution Feedback */}
-          {statusMessage && isSubmitting && (
-            <div className="mt-3 flex items-center gap-2.5 rounded-lg border border-white/[0.08] bg-[#09090B] px-3.5 py-2.5 font-mono text-xs text-[#A1A1AA]">
-              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#10B981]" />
-              <span>{statusMessage}</span>
-            </div>
-          )}
-
-          {errorMessage && (
-            <div className="mt-3 flex items-start gap-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
-        </section>
-
-        {/* Settlement Receipt Strip */}
+        {/* Confirmed On-Chain Settlement Panel (Single Surface Panel, Ruled Rows Inside) */}
         {lastResult && (
-          <section className="rounded-xl border border-[#10B981]/30 bg-[#111113] p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3">
-              <div className="flex items-center gap-2 text-sm font-semibold text-[#FAFAFA]">
-                <CheckCircle2 className="h-4 w-4 text-[#10B981]" />
-                <span>Settlement Terkonfirmasi di Base Sepolia</span>
+          <section className="kora-panel p-6 sm:p-7" aria-label="Bukti penyelesaian transaksi">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-4">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="h-5 w-5 text-[var(--action)]" />
+                <h2 className="t-card-title">Pembayaran tercatat di Base Sepolia</h2>
               </div>
-              <span className="rounded border border-[#10B981]/30 bg-[#10B981]/10 px-2 py-0.5 font-mono text-[10px] uppercase text-[#10B981]">
+              <span className="t-label text-[var(--action)]">
                 {lastResult.paymentCurrency === 'USDC'
-                  ? 'Atomic USDC -> IDRX Swap'
+                  ? 'Konversi atomik USDC ke IDRX'
                   : lastResult.txType === 'eip7702'
-                    ? 'Type 0x04 · EIP-7702'
-                    : 'Gasless Relayed'}
+                    ? 'Transaksi Type 0x04 EIP-7702'
+                    : 'Sesi Relayer terotorisasi'}
               </span>
             </div>
 
-            {/* Stage 7 Cross-Currency FX Conversion Details */}
-            {lastResult.crossCurrency && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#10B981]/25 bg-[#09090B] px-3.5 py-2.5 font-mono text-xs">
-                <div className="flex items-center gap-2 text-[#E4E4E7]">
-                  <span className="text-[#71717A]">FX SETTLEMENT:</span>
-                  <span className="font-semibold text-[#FAFAFA]">
-                    {formatUSDC(lastResult.crossCurrency.amountUSDC)}
-                  </span>
-                  <ArrowRight className="h-3 w-3 text-[#10B981]" />
-                  <span className="font-semibold text-[#10B981]">
+            <dl className="kora-rows mt-3">
+              {lastResult.crossCurrency && (
+                <div className="flex flex-wrap items-center justify-between gap-2 py-3.5">
+                  <dt className="text-[16px] text-[var(--c-text)]">
+                    Konversi kurs ({formatUSDC(lastResult.crossCurrency.amountUSDC)} pada{' '}
+                    {formatIDR(lastResult.crossCurrency.exchangeRateIDR, false)})
+                  </dt>
+                  <dd className="font-mono text-[16px] font-medium tabular-nums text-[var(--ink)]">
                     {formatIDR(lastResult.crossCurrency.grossIDRXOut)}
-                  </span>
+                  </dd>
                 </div>
-                <span className="text-[11px] text-[#A1A1AA]">
-                  Kurs: 1 USDC = {formatIDR(lastResult.crossCurrency.exchangeRateIDR, false)}
-                </span>
-              </div>
-            )}
+              )}
 
-            <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-lg border border-white/[0.06] bg-[#09090B] p-3">
-                <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-                  Operasional (20%)
+              {Number(lastResult.breakdown.repaidAmountIDR ?? 0) > 0 && (
+                <div className="flex items-center justify-between py-3.5">
+                  <dt className="text-[16px] text-[var(--c-text)]">
+                    Potongan cicilan modal kerja otomatis (15%)
+                  </dt>
+                  <dd className="font-mono text-[16px] font-medium tabular-nums text-[#E5A024]">
+                    -{formatIDR(lastResult.breakdown.repaidAmountIDR ?? '0')}
+                  </dd>
                 </div>
-                <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-[#FAFAFA]">
+              )}
+
+              <div className="flex items-center justify-between py-3.5">
+                <dt className="text-[16px] text-[var(--c-text)]">Kas operasional cair (20%)</dt>
+                <dd className="font-mono text-[16px] font-medium tabular-nums text-[var(--ink)]">
                   {formatIDR(lastResult.breakdown.operationalIDR)}
-                </div>
+                </dd>
               </div>
-              <div className="rounded-lg border border-white/[0.06] bg-[#09090B] p-3">
-                <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-                  Tabungan sIDRX (Total)
-                </div>
-                <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-[#10B981]">
+
+              <div className="flex items-center justify-between py-3.5">
+                <dt className="text-[16px] text-[var(--c-text)]">
+                  Tabungan berbunga sIDRX
+                  {Number(lastResult.breakdown.sweptToVaultIDR ?? 0) > 0
+                    ? ` (termasuk sapuan kelebihan kas ${formatIDR(lastResult.breakdown.sweptToVaultIDR ?? '0', false)})`
+                    : ''}
+                </dt>
+                <dd className="font-mono text-[16px] font-medium tabular-nums text-[var(--action)]">
                   {formatIDR(lastResult.breakdown.savingsYieldIDR)}
-                </div>
+                </dd>
               </div>
-              <div className="rounded-lg border border-white/[0.06] bg-[#09090B] p-3">
-                <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-                  Escrow PPh (0.5%)
-                </div>
-                <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-[#F59E0B]">
+
+              <div className="flex items-center justify-between py-3.5">
+                <dt className="text-[16px] text-[var(--c-text)]">Cadangan pajak PPh (0,5%)</dt>
+                <dd className="font-mono text-[16px] font-medium tabular-nums text-[#E5A024]">
                   {formatIDR(lastResult.breakdown.taxPPhIDR)}
-                </div>
+                </dd>
               </div>
-            </div>
+            </dl>
 
-            {/* Stage 5 Breakdown: 15% Auto-Repay & OpEx Cap Auto-Sweep (if triggered) */}
-            {(Number(lastResult.breakdown.repaidAmountIDR ?? 0) > 0 ||
-              Number(lastResult.breakdown.sweptToVaultIDR ?? 0) > 0) && (
-              <div className="mt-3 divide-y divide-white/[0.06] rounded-lg border border-white/[0.08] bg-[#09090B] px-3.5 py-2 text-xs">
-                {Number(lastResult.breakdown.repaidAmountIDR ?? 0) > 0 && (
-                  <div className="flex items-center justify-between py-1.5">
-                    <span className="font-mono text-[11px] text-[#A1A1AA]">
-                      15% Auto-Repay Cicilan Modal Kerja
-                    </span>
-                    <span className="font-mono font-semibold tabular-nums text-[#F59E0B]">
-                      -{formatIDR(lastResult.breakdown.repaidAmountIDR ?? '0')}
-                    </span>
-                  </div>
-                )}
-                {Number(lastResult.breakdown.sweptToVaultIDR ?? 0) > 0 && (
-                  <div className="flex items-center justify-between py-1.5">
-                    <span className="font-mono text-[11px] text-[#A1A1AA]">
-                      Auto-Sweep Kelebihan OpEx &rarr; sIDRX Vault
-                    </span>
-                    <span className="font-mono font-semibold tabular-nums text-[#10B981]">
-                      +{formatIDR(lastResult.breakdown.sweptToVaultIDR ?? '0')}
-                    </span>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
-              <div className="flex flex-wrap items-center gap-4 font-mono">
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-5">
                 <a
                   href={lastResult.explorerUrls.splitTx}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-[#10B981] hover:underline"
+                  className="kora-link"
                 >
-                  {lastResult.paymentCurrency === 'USDC' ? 'Tx Swap & Split' : 'Tx Auto-Split'}
-                  <ExternalLink className="h-3 w-3" />
+                  <span>
+                    {lastResult.paymentCurrency === 'USDC'
+                      ? 'Lihat transaksi swap dan split'
+                      : 'Lihat transaksi split'}
+                  </span>
+                  <ExternalLink className="h-4 w-4" />
                 </a>
                 {lastResult.explorerUrls.mintTx && (
                   <a
                     href={lastResult.explorerUrls.mintTx}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-[#A1A1AA] hover:text-[#FAFAFA] hover:underline"
+                    className="kora-link text-[var(--muted)]"
                   >
-                    {lastResult.paymentCurrency === 'USDC' ? 'Tx Faucet USDC' : 'Tx Mint IDRX'}
-                    <ExternalLink className="h-3 w-3" />
+                    <span>
+                      {lastResult.paymentCurrency === 'USDC'
+                        ? 'Transaksi faucet USDC'
+                        : 'Transaksi cetak IDRX'}
+                    </span>
+                    <ExternalLink className="h-4 w-4" />
                   </a>
                 )}
               </div>
@@ -618,118 +602,96 @@ export function QrisCashierTab({
               <button
                 type="button"
                 onClick={onSwitchToVault}
-                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.12] bg-[#18181B] px-3 py-1.5 text-xs font-medium text-[#FAFAFA] transition-colors hover:border-white/25 hover:bg-[#27272A]"
+                className="kora-btn kora-btn--secondary"
               >
-                <span>Buka Brankas Treasury</span>
-                <ArrowRight className="h-3.5 w-3.5" />
+                <span>Periksa saldo brankas</span>
+                <DrawnArrow />
               </button>
             </div>
           </section>
         )}
       </div>
 
-      {/* Right Column: Authentic Physical POS Terminal / High-Contrast Thermal Receipt Standee */}
+      {/* =================================================================== */}
+      {/* RIGHT 5 COLUMNS: PHYSICAL PAPER QRIS STANDEE (1 Clean Card)         */}
+      {/* =================================================================== */}
       <div className="lg:col-span-5">
-        <div className="rounded-xl border border-white/[0.08] bg-[#111113] p-4 sm:p-5">
-          {/* Terminal Hardware Bezel Header */}
-          <div className="mb-3.5 flex items-center justify-between px-1">
-            <div className="flex items-center gap-2">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#10B981]" />
-              <span className="font-mono text-[10px] uppercase tracking-widest text-[#A1A1AA]">
-                KORA TERMINAL // STAND-01
+        <div className="overflow-hidden rounded-[var(--r-lg)] border border-white/[0.12] bg-[#F7F7F5] text-[#111114]">
+          {/* Paper Standee Header */}
+          <div className="px-6 pb-4 pt-6">
+            <div className="flex items-start justify-between gap-3 border-b border-zinc-200 pb-4">
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium text-zinc-500">
+                  {currency === 'USDC' ? 'QRIS Lintas Negara · USDC' : 'QRIS Dinamis Nasional'}
+                </p>
+                <h2 className="mt-0.5 truncate text-[18px] font-medium tracking-[-0.015em] text-zinc-950">
+                  {displayMerchantName}
+                </h2>
+              </div>
+              <span className="shrink-0 rounded-[6px] border border-zinc-300 bg-white px-2.5 py-1 font-mono text-[13px] tabular-nums text-zinc-700">
+                {invoiceId}
               </span>
             </div>
-            <span className="font-mono text-[10px] tabular-nums text-[#71717A]">{invoiceId}</span>
+
+            <div className="mt-5 text-center">
+              <p className="text-[13px] font-medium text-zinc-500">Total tagihan pelanggan</p>
+              <p className="mt-1 font-mono text-[32px] font-medium tracking-[-0.03em] tabular-nums text-zinc-950">
+                {currency === 'USDC'
+                  ? formatUSDC(numericUsdcAmount)
+                  : formatIDR(effectiveIdrAmount, false)}
+              </p>
+              {currency === 'USDC' && (
+                <p className="mt-1 font-mono text-[13px] tabular-nums text-emerald-800">
+                  Setara {formatIDR(effectiveIdrAmount, false)} pada kurs {formatIDR(effectiveRate, false)}
+                </p>
+              )}
+            </div>
           </div>
 
-          {/* High-Contrast Physical Paper Receipt Surface (Scannable by Real Phone Cameras) */}
-          <div className="relative overflow-hidden rounded-lg bg-[#FAFAFA] text-[#09090B] shadow-sm">
-            {/* Receipt Top Merchant Header */}
-            <div className="px-6 pb-4 pt-5 text-center">
-              <div className="flex items-center justify-between border-b border-zinc-200 pb-3 text-left">
-                <div className="min-w-0 pr-2">
-                  <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-zinc-500">
-                    {currency === 'USDC'
-                      ? 'QRIS CROSS-BORDER · TOURIST PAY'
-                      : 'QRIS DINAMIS · ID'}
-                  </p>
-                  <h2 className="mt-0.5 truncate text-sm font-bold tracking-tight text-zinc-950">
-                    {displayMerchantName}
-                  </h2>
-                </div>
-                <span className="shrink-0 rounded border border-zinc-300 bg-zinc-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-zinc-700">
-                  {currency === 'USDC' ? 'USDC-FX' : 'NMID-KORA'}
-                </span>
-              </div>
+          {/* Scannable QR Viewport */}
+          <div className="flex justify-center px-6 pb-6">
+            <div className="relative inline-block rounded-[8px] border border-zinc-200 bg-white p-4">
+              <span className="pointer-events-none absolute left-2 top-2 h-3 w-3 border-l-2 border-t-2 border-zinc-900" />
+              <span className="pointer-events-none absolute right-2 top-2 h-3 w-3 border-r-2 border-t-2 border-zinc-900" />
+              <span className="pointer-events-none absolute bottom-2 left-2 h-3 w-3 border-b-2 border-l-2 border-zinc-900" />
+              <span className="pointer-events-none absolute bottom-2 right-2 h-3 w-3 border-b-2 border-r-2 border-zinc-900" />
 
-              <div className="mt-4">
-                <p className="font-mono text-[10px] uppercase tracking-widest text-zinc-500">
-                  {currency === 'USDC' ? 'Total Tagihan (USDC)' : 'Total Tagihan'}
-                </p>
-                <p className="mt-1 font-mono text-3xl font-bold tracking-tight tabular-nums text-zinc-950">
-                  {currency === 'USDC'
-                    ? formatUSDC(numericUsdcAmount)
-                    : formatIDR(effectiveIdrAmount, false)}
-                </p>
-                {currency === 'USDC' && (
-                  <p className="mt-1 font-mono text-[11px] tabular-nums text-emerald-700">
-                    Setara {formatIDR(effectiveIdrAmount, false)} · Kurs {formatIDR(effectiveRate, false)}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Scannable QR Viewport with Subtle Laser Scanline */}
-            <div className="flex justify-center px-6 pb-5">
-              <div className="relative inline-block rounded-md border border-zinc-200 bg-white p-3.5">
-                {/* 4 Subtle Corner Viewfinder Brackets */}
-                <span className="pointer-events-none absolute left-1.5 top-1.5 h-3 w-3 border-l-2 border-t-2 border-zinc-900" />
-                <span className="pointer-events-none absolute right-1.5 top-1.5 h-3 w-3 border-r-2 border-t-2 border-zinc-900" />
-                <span className="pointer-events-none absolute bottom-1.5 left-1.5 h-3 w-3 border-b-2 border-l-2 border-zinc-900" />
-                <span className="pointer-events-none absolute bottom-1.5 right-1.5 h-3 w-3 border-b-2 border-r-2 border-zinc-900" />
-
-                {/* Subtle Animated Laser Scanline */}
-                <div className="pointer-events-none absolute inset-x-3 top-0 z-10 h-[2px] animate-scanline bg-gradient-to-r from-transparent via-[#10B981] to-transparent" />
-
-                <QRCodeSVG
-                  value={qrisPayload}
-                  size={200}
-                  level="M"
-                  bgColor="#FFFFFF"
-                  fgColor="#09090B"
-                />
-              </div>
-            </div>
-
-            {/* Digital Perforated Tear-Line Divider with Side Cutouts */}
-            <div className="relative flex items-center py-2">
-              <span className="absolute -left-2.5 h-5 w-5 rounded-full bg-[#111113]" />
-              <div className="receipt-perforation mx-4 h-px w-full" />
-              <span className="absolute -right-2.5 h-5 w-5 rounded-full bg-[#111113]" />
-            </div>
-
-            {/* Receipt Telemetry Metadata Footer */}
-            <div className="space-y-1.5 px-6 pb-5 pt-2 font-mono text-[11px] text-zinc-600">
-              <div className="flex items-center justify-between">
-                <span className="text-zinc-500">REF INVOICE</span>
-                <span className="font-semibold text-zinc-900">{invoiceId}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-zinc-500">MERCHANT EOA</span>
-                <span className="font-medium text-zinc-900">{shortenAddress(merchantAddress, 6)}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-zinc-500">SETTLEMENT</span>
-                <span className="font-medium text-zinc-900">
-                  {currency === 'USDC' ? 'USDC -> IDRX (ATOMIC)' : 'BASE SEPOLIA · IDRX'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between border-t border-zinc-200 pt-2">
-                <span className="text-zinc-500">MERCHANT GAS</span>
-                <span className="font-semibold text-emerald-700">Rp 0 (RELAYER)</span>
-              </div>
+              <QRCodeSVG
+                value={qrisPayload}
+                size={208}
+                level="M"
+                bgColor="#FFFFFF"
+                fgColor="#0B0B0D"
+              />
             </div>
           </div>
+
+          {/* Perforated Divider */}
+          <div className="relative flex items-center py-2">
+            <span className="absolute -left-2.5 h-5 w-5 rounded-full bg-[var(--g-main)]" />
+            <div className="receipt-perforation mx-4 h-px w-full" />
+            <span className="absolute -right-2.5 h-5 w-5 rounded-full bg-[var(--g-main)]" />
+          </div>
+
+          {/* Receipt Footer Rows */}
+          <dl className="divide-y divide-zinc-200/80 px-6 pb-6 pt-2 text-[14px]">
+            <div className="flex items-center justify-between py-2.5">
+              <dt className="text-zinc-500">Akun EOA penerima</dt>
+              <dd className="font-mono tabular-nums text-zinc-900">
+                {shortenAddress(merchantAddress, 6)}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between py-2.5">
+              <dt className="text-zinc-500">Jalur penyelesaian</dt>
+              <dd className="font-mono text-zinc-900">
+                {currency === 'USDC' ? 'KoraSwapRouter ke IDRX' : 'Base Sepolia · IDRX'}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between py-2.5">
+              <dt className="text-zinc-500">Biaya gas kasir</dt>
+              <dd className="font-mono font-medium text-emerald-800">Rp 0 (Sponsor Relayer)</dd>
+            </div>
+          </dl>
         </div>
       </div>
     </div>

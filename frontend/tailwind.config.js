@@ -4,40 +4,26 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif'],
-        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+        sans: ['"Geist"', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+        display: ['"Geist"', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+        mono: ['"Geist Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
       },
       colors: {
-        obsidian: {
-          950: '#09090B',
-          900: '#111113',
-          850: '#16161A',
-          800: '#18181B',
+        ground: {
+          main: '#0B0B0D',
+          alt: '#131316',
+          panel: '#1B1C20',
+          dark: '#08080A',
+        },
+        ink: {
+          DEFAULT: '#F4F4F6',
+          body: '#D8D8DE',
+          muted: '#9494A0',
         },
       },
-      keyframes: {
-        scanline: {
-          '0%, 100%': { transform: 'translateY(8px)', opacity: '0.25' },
-          '50%': { transform: 'translateY(196px)', opacity: '0.9' },
-        },
-        modalIn: {
-          '0%': { opacity: '0', transform: 'translateY(8px) scale(0.98)' },
-          '100%': { opacity: '1', transform: 'translateY(0) scale(1)' },
-        },
-        marquee: {
-          '0%': { transform: 'translateX(0%)' },
-          '100%': { transform: 'translateX(-50%)' },
-        },
-        dashFlow: {
-          '0%': { strokeDashoffset: '48' },
-          '100%': { strokeDashoffset: '0' },
-        },
-      },
-      animation: {
-        scanline: 'scanline 3.4s cubic-bezier(0.4, 0, 0.2, 1) infinite',
-        'modal-in': 'modalIn 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards',
-        marquee: 'marquee 32s linear infinite',
-        'dash-flow': 'dashFlow 1.8s linear infinite',
+      spacing: {
+        18: '4.5rem',
+        30: '7.5rem',
       },
     },
   },

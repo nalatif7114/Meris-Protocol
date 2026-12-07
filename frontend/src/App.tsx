@@ -3,13 +3,12 @@ import { useAccount, useConnect, useDisconnect, useSwitchChain } from 'wagmi';
 import { baseSepolia } from 'wagmi/chains';
 import { isAddress, type Address } from 'viem';
 import {
-  ArrowLeft,
-  ArrowRight,
   Check,
+  ChevronDown,
   Copy,
   ExternalLink,
   LogOut,
-  Pencil,
+  Menu,
   Plus,
   Trash2,
   X,
@@ -61,6 +60,24 @@ function loadInitialActiveMerchant(): string {
   return isConfiguredAddress(ENV.demoMerchantAddress) ? ENV.demoMerchantAddress : '';
 }
 
+function DrawnArrow() {
+  return (
+    <svg
+      className="m-arrow"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 8h10" />
+      <path d="M9 4l4 4-4 4" />
+    </svg>
+  );
+}
+
 export default function App() {
   const { address: connectedAddress, isConnected, chainId } = useAccount();
   const { connectors, connect, isPending: isConnecting } = useConnect();
@@ -69,6 +86,7 @@ export default function App() {
 
   // Default landing view is Product Overview
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [cashierPresetIDR, setCashierPresetIDR] = useState<number | null>(null);
 
   const [relayerHealth, setRelayerHealth] = useState<RelayerHealthResponse | null>(null);
@@ -97,7 +115,6 @@ export default function App() {
         ? ENV.demoMerchantAddress
         : resolvedContracts.merchantAccount7702);
 
-  // Persist saved merchants & active merchant selection in localStorage
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_MERCHANTS_KEY, JSON.stringify(savedMerchants));
@@ -223,8 +240,16 @@ export default function App() {
     if (presetAmountIDR && presetAmountIDR > 0) {
       setCashierPresetIDR(presetAmountIDR);
     }
+    setMobileMenuOpen(false);
     setActiveTab(targetTab);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
+  function handleBackToOverview() {
+    setMobileMenuOpen(false);
+    setIsEditingMerchant(false);
+    setActiveTab('overview');
+    window.scrollTo({ top: 0, behavior: 'auto' });
   }
 
   async function handleCopyMerchant() {
@@ -243,272 +268,291 @@ export default function App() {
   const isOverview = activeTab === 'overview';
 
   return (
-    <div className="min-h-screen bg-[#09090B] text-[#FAFAFA]">
-      {isOverview ? (
-        /* ================================================================= */
-        /* 1. EDITORIAL PRODUCT NAVBAR (OVERVIEW MODE)                       */
-        /* ================================================================= */
-        <header className="sticky top-0 z-30 h-16 border-b border-white/[0.08] bg-[#09090B]/85 backdrop-blur-md">
-          <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-            {/* Left: Brand Mark KORA + PAYFI PROTOCOL */}
-            <button
-              type="button"
-              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-              className="flex items-center gap-3 text-left transition-opacity hover:opacity-90"
-            >
-              <div className="flex h-7 w-7 items-center justify-center rounded-md bg-[#FAFAFA] font-mono text-xs font-bold tracking-tighter text-[#09090B]">
-                K
-              </div>
-              <div className="flex items-center gap-2.5">
-                <span className="font-mono text-sm font-semibold tracking-wider text-[#FAFAFA]">
-                  KORA
-                </span>
-                <span className="rounded border border-white/[0.08] bg-[#111113] px-2 py-0.5 font-mono text-[10px] tracking-widest text-[#A1A1AA]">
-                  PAYFI PROTOCOL
-                </span>
-              </div>
-            </button>
+    <div className="min-h-screen bg-[var(--g-main)] text-[var(--ink)]">
+      {/* =================================================================== */}
+      {/* FIXED OPAQUE HEADER (72px Desktop / 56px Mobile · Equal .kora-wrap) */}
+      {/* =================================================================== */}
+      <header className="kora-nav">
+        <div className="kora-wrap flex h-full items-center justify-between gap-4">
+          <a className="skip-link" href="#top">
+            Langsung ke konten utama
+          </a>
 
-            {/* Center: Quick Section Anchor Navigation */}
-            <nav aria-label="Navigasi Produk" className="hidden items-center gap-7 md:flex">
+          {isOverview ? (
+            <>
+              {/* Brand Mark (600 weight permitted exclusively on .mark--initial per layout-v4.md §5) */}
               <a
-                href="#arsitektur"
-                className="text-xs font-medium text-[#A1A1AA] transition-colors hover:text-[#FAFAFA]"
+                href="#top"
+                onClick={(e) => {
+                  e.preventDefault();
+                  window.scrollTo({ top: 0, behavior: 'auto' });
+                }}
+                className="inline-flex min-h-[44px] items-center gap-3 text-[var(--ink)] no-underline"
               >
-                Arsitektur
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] bg-[var(--ink)] text-[15px] font-semibold leading-none text-[var(--g-main)]">
+                  K
+                </span>
+                <span className="text-[20px] font-medium tracking-[-0.025em]">Kora PayFi</span>
               </a>
-              <a
-                href="#simulator"
-                className="text-xs font-medium text-[#A1A1AA] transition-colors hover:text-[#FAFAFA]"
-              >
-                Simulator
-              </a>
-              <a
-                href="#keamanan"
-                className="text-xs font-medium text-[#A1A1AA] transition-colors hover:text-[#FAFAFA]"
-              >
-                Keamanan
-              </a>
-              <a
-                href="#kontrak"
-                className="text-xs font-medium text-[#A1A1AA] transition-colors hover:text-[#FAFAFA]"
-              >
-                Kontrak
-              </a>
-            </nav>
 
-            {/* Right: High-Contrast Launch Terminal CTA */}
-            <div className="flex items-center">
-              <button
-                type="button"
-                onClick={() => handleOpenTerminal('cashier')}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#FAFAFA] px-4 py-2 text-xs font-semibold text-[#09090B] transition-colors hover:bg-zinc-200"
-              >
-                <span>Launch Terminal</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        </header>
-      ) : (
-        /* ================================================================= */
-        /* 2. OPERATIONAL TERMINAL COMMAND BAR (TERMINAL MODE)               */
-        /* ================================================================= */
-        <>
-          <header className="sticky top-0 z-30 h-14 border-b border-white/[0.08] bg-[#09090B]/90 backdrop-blur-md">
-            <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
-              {/* Left: Back to Overview + Brand Mark */}
+              {/* Centre Plain One-Word Section Anchors (nav--centre) */}
+              <nav aria-label="Navigasi produk" className="hidden items-center gap-8 md:flex">
+                <a href="#produk" className="kora-nav-link">
+                  Produk
+                </a>
+                <a href="#simulator" className="kora-nav-link">
+                  Simulator
+                </a>
+                <a href="#keamanan" className="kora-nav-link">
+                  Keamanan
+                </a>
+                <a href="#kontrak" className="kora-nav-link">
+                  Kontrak
+                </a>
+              </nav>
+
+              {/* Right Main Action + Mobile Sheet Toggle */}
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('overview')}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#111113] px-2.5 py-1.5 text-xs font-medium text-[#A1A1AA] transition-colors hover:border-white/25 hover:text-[#FAFAFA]"
+                  onClick={() => handleOpenTerminal('cashier')}
+                  className="kora-btn kora-btn--primary hidden sm:inline-flex"
                 >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  <span>Overview</span>
+                  <span>Buka terminal kasir</span>
+                  <DrawnArrow />
                 </button>
 
-                <span className="hidden h-4 w-px bg-white/[0.08] sm:inline-block" aria-hidden="true" />
-
-                <div className="hidden items-center gap-2 sm:flex">
-                  <div className="flex h-6 w-6 items-center justify-center rounded bg-[#FAFAFA] font-mono text-[11px] font-bold tracking-tighter text-[#09090B]">
-                    K
-                  </div>
-                  <span className="font-mono text-xs font-semibold tracking-wider text-[#FAFAFA]">
-                    KORA
-                  </span>
-                </div>
-              </div>
-
-              {/* Center: 3 Terminal Segmented Tabs (Desktop) */}
-              <nav
-                aria-label="Navigasi Terminal"
-                className="hidden items-center rounded-lg border border-white/[0.08] bg-[#111113] p-0.5 md:flex"
-              >
                 <button
                   type="button"
+                  aria-label="Menu navigasi"
+                  aria-expanded={mobileMenuOpen}
+                  onClick={() => setMobileMenuOpen((v) => !v)}
+                  className="kora-btn kora-btn--secondary !px-0 w-[44px] md:hidden"
+                >
+                  {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Left: Back to Overview + Brand Mark */}
+              <div className="flex items-center gap-4">
+                <button
+                  type="button"
+                  onClick={handleBackToOverview}
+                  className="kora-nav-link gap-2 text-[var(--ink)]"
+                >
+                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] bg-[var(--ink)] text-[15px] font-semibold leading-none text-[var(--g-main)]">
+                    K
+                  </span>
+                  <span className="hidden text-[18px] font-medium tracking-[-0.02em] sm:inline">
+                    Kora
+                  </span>
+                </button>
+
+                <span className="hidden h-4 w-px bg-[var(--line)] lg:inline-block" aria-hidden="true" />
+
+                <button
+                  type="button"
+                  onClick={handleBackToOverview}
+                  className="kora-nav-link hidden lg:inline-flex"
+                >
+                  Ringkasan produk
+                </button>
+              </div>
+
+              {/* Centre: 3 Terminal Views with Drawn Underline & 2px Current Bar */}
+              <nav aria-label="Navigasi terminal" className="hidden items-center gap-7 md:flex">
+                <button
+                  type="button"
+                  aria-current={activeTab === 'cashier' ? 'page' : undefined}
                   onClick={() => setActiveTab('cashier')}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                    activeTab === 'cashier'
-                      ? 'bg-[#FAFAFA] text-[#09090B]'
-                      : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
-                  }`}
+                  className="kora-nav-link"
                 >
                   Kasir QRIS
                 </button>
                 <button
                   type="button"
+                  aria-current={activeTab === 'vault' ? 'page' : undefined}
                   onClick={() => setActiveTab('vault')}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                    activeTab === 'vault'
-                      ? 'bg-[#FAFAFA] text-[#09090B]'
-                      : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
-                  }`}
+                  className="kora-nav-link"
                 >
                   Brankas Treasury
                 </button>
                 <button
                   type="button"
+                  aria-current={activeTab === 'credit' ? 'page' : undefined}
                   onClick={() => setActiveTab('credit')}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                    activeTab === 'credit'
-                      ? 'bg-[#FAFAFA] text-[#09090B]'
-                      : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
-                  }`}
+                  className="kora-nav-link"
                 >
-                  Modal Kerja &amp; Otomasi
+                  Modal Kerja
                 </button>
               </nav>
 
-              {/* Right: Live Relayer Pulse, EOA Switcher + "+ Merchant Baru", Wallet */}
+              {/* Right: Relayer Telemetry, Merchant Switcher, "+ Merchant baru", Wallet */}
               <div className="flex items-center gap-2">
                 <div
                   title={
                     relayerOnline && relayerHealth
-                      ? `Relayer: ${relayerHealth.relayerAddress}`
-                      : 'Backend Relayer tidak terjangkau'
+                      ? `Sponsor gas aktif: ${relayerHealth.relayerAddress}`
+                      : 'Relayer sedang luring'
                   }
-                  className="hidden items-center gap-2 rounded-md border border-white/[0.08] bg-[#111113] px-2.5 py-1.5 font-mono text-[11px] tabular-nums xl:flex"
+                  className="hidden min-h-[44px] items-center gap-2 px-2 font-mono text-[13px] tabular-nums text-[var(--muted)] xl:flex"
                 >
-                  <span className="relative flex h-2 w-2">
-                    {relayerOnline && (
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#10B981] opacity-60" />
-                    )}
-                    <span
-                      className={`relative inline-flex h-2 w-2 rounded-full ${
-                        relayerOnline ? 'bg-[#10B981]' : 'bg-rose-500'
-                      }`}
-                    />
-                  </span>
-                  <span className={relayerOnline ? 'text-[#A1A1AA]' : 'text-rose-400'}>
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      relayerOnline ? 'bg-[var(--action)]' : 'bg-rose-500'
+                    }`}
+                  />
+                  <span>
                     {relayerOnline && relayerHealth
                       ? `${Number(relayerHealth.relayerBalanceETH).toFixed(4)} ETH`
-                      : 'Relayer Offline'}
+                      : 'Relayer luring'}
                   </span>
                 </div>
 
-                {/* Active Merchant EOA Selector */}
-                <div className="flex items-center rounded-md border border-white/[0.08] bg-[#111113] text-[11px]">
-                  <span className="hidden border-r border-white/[0.06] px-2 py-1.5 font-mono text-[10px] uppercase tracking-wider text-[#71717A] sm:inline-block">
-                    EOA
-                  </span>
+                {/* Active Merchant Selector Group (44px tap height) */}
+                <div className="flex min-h-[44px] items-center rounded-[var(--r-btn)] border border-[var(--line-strong)] bg-[var(--g-alt)]">
                   <button
                     type="button"
                     onClick={() => void handleCopyMerchant()}
+                    aria-label="Salin alamat EOA merchant aktif"
                     title={
                       activeMerchantProfile
                         ? `${activeMerchantProfile.label} (${activeMerchantAddress})`
-                        : 'Salin alamat EOA Merchant'
+                        : activeMerchantAddress
                     }
-                    className="flex items-center gap-1.5 px-2.5 py-1.5 font-mono tabular-nums text-[#E4E4E7] transition-colors hover:text-[#FAFAFA]"
+                    className="inline-flex min-h-[42px] items-center gap-2 px-3 font-mono text-[13px] tabular-nums text-[var(--ink)] transition-colors hover:text-[var(--action)]"
                   >
                     <span>
                       {isConfiguredAddress(activeMerchantAddress)
                         ? shortenAddress(activeMerchantAddress, 4)
-                        : 'Set EOA'}
+                        : 'Pilih EOA'}
                     </span>
                     {copiedMerchant ? (
-                      <Check className="h-3 w-3 text-[#10B981]" />
+                      <Check className="h-3.5 w-3.5 text-[var(--action)]" />
                     ) : (
-                      <Copy className="h-3 w-3 text-[#71717A]" />
+                      <Copy className="h-3.5 w-3.5 text-[var(--muted)]" />
                     )}
                   </button>
                   <button
                     type="button"
+                    aria-label="Daftar akun merchant"
+                    aria-expanded={isEditingMerchant}
                     onClick={() => setIsEditingMerchant((v) => !v)}
-                    title="Pilih atau ubah EOA Merchant aktif"
-                    className="border-l border-white/[0.06] px-2 py-1.5 text-[#71717A] transition-colors hover:text-[#FAFAFA]"
+                    className="inline-flex min-h-[42px] w-[38px] items-center justify-center border-l border-[var(--line)] text-[var(--muted)] transition-colors hover:text-[var(--ink)]"
                   >
-                    {isEditingMerchant ? <X className="h-3 w-3" /> : <Pencil className="h-3 w-3" />}
+                    {isEditingMerchant ? (
+                      <X className="h-4 w-4" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4" />
+                    )}
                   </button>
                 </div>
 
-                {/* Stage 7: 1-Click Self-Service Multi-Merchant Onboarding Trigger */}
+                {/* Stage 7: 1-Click Self-Service Multi-Merchant Onboarding */}
                 <button
                   type="button"
                   onClick={() => setIsOnboardingModalOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-md border border-[#10B981]/35 bg-[#10B981]/10 px-2.5 py-1.5 text-xs font-medium text-[#10B981] transition-colors hover:border-[#10B981]/60 hover:bg-[#10B981]/20"
+                  className="kora-btn kora-btn--primary !px-3.5 text-[14px]"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Merchant Baru</span>
+                  <Plus className="h-4 w-4 shrink-0" />
+                  <span className="hidden sm:inline">Merchant baru</span>
                 </button>
 
                 {wrongNetwork && (
                   <button
                     type="button"
                     onClick={() => switchChain({ chainId: baseSepolia.id })}
-                    className="rounded-md border border-[#F59E0B]/40 bg-[#F59E0B]/10 px-2.5 py-1.5 text-xs font-medium text-[#F59E0B] transition-colors hover:bg-[#F59E0B]/20"
+                    className="kora-btn kora-btn--secondary !px-3 text-[14px] text-[#E5A024]"
                   >
-                    Base Sepolia
+                    Pindah Base Sepolia
                   </button>
                 )}
 
                 {isConnected && connectedAddress ? (
-                  <div className="hidden items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#111113] px-2.5 py-1.5 font-mono text-[11px] text-[#E4E4E7] lg:flex">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#10B981]" />
+                  <button
+                    type="button"
+                    onClick={() => disconnect()}
+                    aria-label="Putuskan dompet terhubung"
+                    title={`Terhubung: ${connectedAddress} (klik untuk putuskan)`}
+                    className="kora-btn kora-btn--secondary hidden !px-3 font-mono text-[13px] tabular-nums lg:inline-flex"
+                  >
+                    <span className="h-2 w-2 rounded-full bg-[var(--action)]" />
                     <span>{shortenAddress(connectedAddress, 4)}</span>
-                    <button
-                      type="button"
-                      onClick={() => disconnect()}
-                      title="Putuskan Dompet"
-                      className="ml-0.5 text-[#71717A] transition-colors hover:text-rose-400"
-                    >
-                      <LogOut className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                    <LogOut className="h-3.5 w-3.5 text-[var(--muted)]" />
+                  </button>
                 ) : (
                   <button
                     type="button"
                     disabled={isConnecting || connectors.length === 0}
                     onClick={() => connect({ connector: connectors[0] })}
-                    className="hidden rounded-md border border-white/[0.12] bg-[#18181B] px-3 py-1.5 text-xs font-medium text-[#FAFAFA] transition-colors hover:border-white/25 hover:bg-[#27272A] disabled:opacity-50 lg:inline-flex"
+                    className="kora-btn kora-btn--secondary hidden !px-3.5 text-[14px] lg:inline-flex"
                   >
-                    {isConnecting ? 'Menghubungkan...' : 'Hubungkan'}
+                    {isConnecting ? 'Menghubungkan...' : 'Hubungkan dompet'}
                   </button>
                 )}
               </div>
-            </div>
-          </header>
+            </>
+          )}
+        </div>
+      </header>
 
-          {/* Expandable Inline Merchant EOA Switcher + Saved Multi-Merchant Directory */}
-          {isEditingMerchant && (
-            <div className="border-b border-white/[0.08] bg-[#111113]">
-              <div className="mx-auto max-w-6xl space-y-3 px-4 py-3 sm:px-6">
-                {savedMerchants.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-                      Daftar Merchant Tersimpan:
-                    </span>
+      {/* Full-Screen Mobile Menu Sheet for Overview (< 768px, 56px rows per system.md §Nav) */}
+      {isOverview && mobileMenuOpen && (
+        <div className="fixed inset-x-0 bottom-0 top-[var(--nav)] z-40 flex flex-col justify-between bg-[var(--g-main)] px-6 py-6 md:hidden">
+          <nav aria-label="Menu seluler" className="kora-rows">
+            {[
+              { href: '#produk', label: 'Produk' },
+              { href: '#simulator', label: 'Simulator' },
+              { href: '#keamanan', label: 'Keamanan' },
+              { href: '#kontrak', label: 'Kontrak' },
+            ].map((item) => (
+              <a
+                key={item.href}
+                href={item.href}
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex h-[56px] items-center text-[18px] font-medium text-[var(--ink)] no-underline"
+              >
+                {item.label}
+              </a>
+            ))}
+          </nav>
+
+          <button
+            type="button"
+            onClick={() => handleOpenTerminal('cashier')}
+            className="kora-btn kora-btn--primary w-full"
+          >
+            <span>Buka terminal kasir</span>
+            <DrawnArrow />
+          </button>
+        </div>
+      )}
+
+      {/* Main Content Container */}
+      <main id="top" className={isOverview ? '' : 'pt-[var(--nav)]'}>
+        {/* Expandable Multi-Merchant Directory Bar in Terminal Mode */}
+        {!isOverview && isEditingMerchant && (
+          <section
+            aria-label="Direktori akun merchant"
+            className="ground-surface border-b border-[var(--line)] py-5"
+          >
+            <div className="kora-wrap space-y-4">
+              {savedMerchants.length > 0 && (
+                <div>
+                  <p className="t-label mb-2.5">Akun kasir tersimpan di perangkat ini</p>
+                  <div className="flex flex-wrap gap-2">
                     {savedMerchants.map((merchant) => {
                       const isCurrent =
                         merchant.address.toLowerCase() === activeMerchantAddress.toLowerCase();
                       return (
                         <div
                           key={merchant.address}
-                          className={`inline-flex items-center rounded-md border text-xs transition-colors ${
+                          className={`inline-flex min-h-[44px] items-center rounded-[var(--r-btn)] border transition-colors ${
                             isCurrent
-                              ? 'border-[#10B981]/50 bg-[#10B981]/10 text-[#FAFAFA]'
-                              : 'border-white/[0.08] bg-[#09090B] text-[#A1A1AA] hover:border-white/20 hover:text-[#FAFAFA]'
+                              ? 'border-[var(--action)] bg-[#10B981]/10 text-[var(--ink)]'
+                              : 'border-[var(--line-strong)] bg-[var(--g-main)] text-[var(--c-text)]'
                           }`}
                         >
                           <button
@@ -517,142 +561,157 @@ export default function App() {
                               setCustomMerchantInput(merchant.address);
                               setIsEditingMerchant(false);
                             }}
-                            className="inline-flex items-center gap-2 px-2.5 py-1"
+                            className="inline-flex min-h-[42px] items-center gap-2.5 px-3.5 text-[14px]"
                           >
-                            {isCurrent && <span className="h-1.5 w-1.5 rounded-full bg-[#10B981]" />}
+                            {isCurrent && (
+                              <span className="h-2 w-2 rounded-full bg-[var(--action)]" />
+                            )}
                             <span className="font-medium">{merchant.label}</span>
-                            <span className="font-mono text-[11px] text-[#71717A]">
+                            <span className="font-mono text-[13px] tabular-nums text-[var(--muted)]">
                               {shortenAddress(merchant.address, 4)}
                             </span>
                           </button>
                           {merchant.mode !== 'demo' && (
                             <button
                               type="button"
+                              aria-label={`Hapus ${merchant.label}`}
                               onClick={() => handleRemoveStoredMerchant(merchant.address)}
-                              title="Hapus dari daftar lokal"
-                              className="border-l border-white/[0.06] px-1.5 py-1 text-[#71717A] hover:text-rose-400"
+                              className="inline-flex min-h-[42px] w-[38px] items-center justify-center border-l border-[var(--line)] text-[var(--muted)] hover:text-rose-400"
                             >
-                              <Trash2 className="h-3 w-3" />
+                              <Trash2 className="h-4 w-4" />
                             </button>
                           )}
                         </div>
                       );
                     })}
                   </div>
-                )}
+                </div>
+              )}
 
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-1 items-center gap-2.5">
-                    <span className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-                      Target EOA Merchant
-                    </span>
-                    <input
-                      type="text"
-                      value={customMerchantInput}
-                      onChange={(e) => setCustomMerchantInput(e.target.value.trim())}
-                      placeholder="0x... (Alamat EOA Merchant Base Sepolia)"
-                      className="min-w-[240px] flex-1 rounded-md border border-white/[0.1] bg-[#09090B] px-3 py-1.5 font-mono text-xs text-[#FAFAFA] outline-none transition-colors focus:border-white/30"
-                    />
-                  </div>
-                  <div className="flex items-center gap-3">
-                    {isConfiguredAddress(activeMerchantAddress) && (
-                      <a
-                        href={getBaseScanAddressUrl(activeMerchantAddress)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-mono text-[11px] text-[#A1A1AA] transition-colors hover:text-[#FAFAFA]"
-                      >
-                        BaseScan
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingMerchant(false)}
-                      className="rounded-md border border-white/[0.1] px-2.5 py-1 text-xs text-[#A1A1AA] hover:border-white/20 hover:text-[#FAFAFA]"
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <div className="flex-1">
+                  <label htmlFor="target-eoa-input" className="kora-field-label">
+                    Alamat EOA merchant Base Sepolia
+                  </label>
+                  <input
+                    id="target-eoa-input"
+                    type="text"
+                    value={customMerchantInput}
+                    onChange={(e) => setCustomMerchantInput(e.target.value.trim())}
+                    placeholder="0x..."
+                    className="kora-input font-mono tabular-nums"
+                  />
+                </div>
+                <div className="flex items-center gap-3">
+                  {isConfiguredAddress(activeMerchantAddress) && (
+                    <a
+                      href={getBaseScanAddressUrl(activeMerchantAddress)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="kora-btn kora-btn--secondary"
                     >
-                      Selesai
-                    </button>
-                  </div>
+                      <span>Lihat di BaseScan</span>
+                      <ExternalLink className="h-4 w-4" />
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingMerchant(false)}
+                    className="kora-btn kora-btn--ink"
+                  >
+                    Tutup daftar
+                  </button>
                 </div>
               </div>
             </div>
-          )}
-        </>
-      )}
+          </section>
+        )}
 
-      {/* Main Content */}
-      {isOverview ? (
-        <div className="overview-atmosphere">
+        {isOverview ? (
           <LandingOverview
             merchantAddress={activeMerchantAddress}
             relayerCreditLineAddress={relayerHealth?.contracts?.merchantCreditLine ?? null}
+            relayerSwapRouterAddress={relayerHealth?.contracts?.koraSwapRouter ?? null}
+            relayerMockUsdcAddress={relayerHealth?.contracts?.mockUsdc ?? null}
+            exchangeRateIDR={liveExchangeRateIDR}
             onOpenTerminal={handleOpenTerminal}
           />
-        </div>
-      ) : (
-        <main className="mx-auto max-w-6xl px-4 pb-16 pt-6 sm:px-6">
-          {/* Mobile 3-Segment Terminal Tabs */}
-          <div className="mb-5 grid grid-cols-3 rounded-lg border border-white/[0.08] bg-[#111113] p-1 md:hidden">
-            <button
-              type="button"
-              onClick={() => setActiveTab('cashier')}
-              className={`rounded-md py-2 text-[11px] font-medium transition-colors ${
-                activeTab === 'cashier' ? 'bg-[#FAFAFA] text-[#09090B]' : 'text-[#A1A1AA]'
-              }`}
+        ) : (
+          <div className="kora-wrap pb-20 pt-8 sm:pt-10">
+            {/* Mobile Terminal View Switcher (44px tap targets) */}
+            <nav
+              aria-label="Tab terminal seluler"
+              className="mb-8 grid grid-cols-3 gap-2 border-b border-[var(--line)] pb-4 md:hidden"
             >
-              Kasir QRIS
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('vault')}
-              className={`rounded-md py-2 text-[11px] font-medium transition-colors ${
-                activeTab === 'vault' ? 'bg-[#FAFAFA] text-[#09090B]' : 'text-[#A1A1AA]'
-              }`}
-            >
-              Brankas
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('credit')}
-              className={`rounded-md py-2 text-[11px] font-medium transition-colors ${
-                activeTab === 'credit' ? 'bg-[#FAFAFA] text-[#09090B]' : 'text-[#A1A1AA]'
-              }`}
-            >
-              Modal Kerja
-            </button>
+              <button
+                type="button"
+                aria-current={activeTab === 'cashier' ? 'page' : undefined}
+                onClick={() => setActiveTab('cashier')}
+                className={`min-h-[44px] rounded-[var(--r-btn)] px-2 text-[14px] font-medium transition-colors ${
+                  activeTab === 'cashier'
+                    ? 'bg-[var(--ink)] text-[var(--g-main)]'
+                    : 'border border-[var(--line)] text-[var(--muted)]'
+                }`}
+              >
+                Kasir QRIS
+              </button>
+              <button
+                type="button"
+                aria-current={activeTab === 'vault' ? 'page' : undefined}
+                onClick={() => setActiveTab('vault')}
+                className={`min-h-[44px] rounded-[var(--r-btn)] px-2 text-[14px] font-medium transition-colors ${
+                  activeTab === 'vault'
+                    ? 'bg-[var(--ink)] text-[var(--g-main)]'
+                    : 'border border-[var(--line)] text-[var(--muted)]'
+                }`}
+              >
+                Brankas
+              </button>
+              <button
+                type="button"
+                aria-current={activeTab === 'credit' ? 'page' : undefined}
+                onClick={() => setActiveTab('credit')}
+                className={`min-h-[44px] rounded-[var(--r-btn)] px-2 text-[14px] font-medium transition-colors ${
+                  activeTab === 'credit'
+                    ? 'bg-[var(--ink)] text-[var(--g-main)]'
+                    : 'border border-[var(--line)] text-[var(--muted)]'
+                }`}
+              >
+                Modal Kerja
+              </button>
+            </nav>
+
+            {activeTab === 'cashier' && (
+              <QrisCashierTab
+                merchantAddress={activeMerchantAddress}
+                merchantLabel={activeMerchantProfile?.label}
+                exchangeRateIDR={liveExchangeRateIDR}
+                presetAmountIDR={cashierPresetIDR}
+                onPaymentSuccess={handlePaymentSuccess}
+                onSwitchToVault={() => setActiveTab('vault')}
+                onOpenOnboarding={() => setIsOnboardingModalOpen(true)}
+              />
+            )}
+
+            {activeTab === 'vault' && (
+              <VaultDashboardTab
+                merchantAddress={activeMerchantAddress}
+                sessionTransactions={sessionTransactions}
+                refreshTrigger={refreshTrigger}
+              />
+            )}
+
+            {activeTab === 'credit' && (
+              <WorkingCapitalTab
+                merchantAddress={activeMerchantAddress}
+                relayerCreditLineAddress={relayerHealth?.contracts?.merchantCreditLine ?? null}
+                refreshTrigger={refreshTrigger}
+                onActionSuccess={() => setRefreshTrigger((n) => n + 1)}
+              />
+            )}
           </div>
-
-          {activeTab === 'cashier' && (
-            <QrisCashierTab
-              merchantAddress={activeMerchantAddress}
-              merchantLabel={activeMerchantProfile?.label}
-              exchangeRateIDR={liveExchangeRateIDR}
-              presetAmountIDR={cashierPresetIDR}
-              onPaymentSuccess={handlePaymentSuccess}
-              onSwitchToVault={() => setActiveTab('vault')}
-              onOpenOnboarding={() => setIsOnboardingModalOpen(true)}
-            />
-          )}
-
-          {activeTab === 'vault' && (
-            <VaultDashboardTab
-              merchantAddress={activeMerchantAddress}
-              sessionTransactions={sessionTransactions}
-              refreshTrigger={refreshTrigger}
-            />
-          )}
-
-          {activeTab === 'credit' && (
-            <WorkingCapitalTab
-              merchantAddress={activeMerchantAddress}
-              relayerCreditLineAddress={relayerHealth?.contracts?.merchantCreditLine ?? null}
-              refreshTrigger={refreshTrigger}
-              onActionSuccess={() => setRefreshTrigger((n) => n + 1)}
-            />
-          )}
-        </main>
-      )}
+        )}
+      </main>
 
       {/* Multi-Merchant EIP-7702 Self-Service Onboarding Modal */}
       <MerchantOnboardingModal
