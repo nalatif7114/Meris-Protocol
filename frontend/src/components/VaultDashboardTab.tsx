@@ -15,6 +15,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   ExternalLink,
   Loader2,
   Lock,
@@ -512,6 +513,49 @@ export function VaultDashboardTab({
     }
   }
 
+  function handleExportTaxCsv() {
+    const escapeCsv = (value: string) => `"${value.replace(/"/g, '""')}"`;
+    const downloadTimestamp = new Date().toLocaleString('id-ID', {
+      dateStyle: 'medium',
+      timeStyle: 'medium',
+    });
+    const totalManagedVolumeWei =
+      accountingStats && accountingStats[0] > 0n ? accountingStats[0] : totalPortfolioWei;
+    const totalManagedVolumeIDRX = Number(formatUnits(totalManagedVolumeWei, 18)).toFixed(2);
+    const lockedTaxIDRX = Number(formatUnits(taxLockedWei, 18)).toFixed(2);
+    const realizedYieldIDRX = Number(formatUnits(realizedYieldWei, 18)).toFixed(2);
+    const estimatedYieldSummary = `${realizedYieldIDRX} IDRX terkumpul (+${estimatedDailyYieldIDR.toFixed(2)} IDRX/hari @ ${ENV.estimatedApyPercent}% APY)`;
+    const lockStatus = !hasActiveTaxCycle
+      ? 'Belum ada siklus pajak aktif'
+      : taxCountdown.isUnlocked
+        ? `Terbuka (Siap dicairkan - Siklus #${nextUnsettledCycleId.toString()})`
+        : `Terkunci 30 Hari (${taxCountdown.label}, buka: ${taxCountdown.unlockDateFormatted})`;
+
+    const rows: [string, string][] = [
+      ['Keterangan', 'Nilai'],
+      ['Tanggal & Waktu Unduh', downloadTimestamp],
+      ['Alamat EOA Merchant Aktif', merchantAddress],
+      ['Total Volume Omzet QRIS Terkelola (IDRX)', totalManagedVolumeIDRX],
+      ['Saldo Escrow Pajak PPh Final 0,5% Terkunci (IDRX)', lockedTaxIDRX],
+      ['Estimasi Imbal Hasil Tabungan sIDRX (IDRX)', estimatedYieldSummary],
+      [
+        'Status Kunci 30 Hari & Jaringan (Base Sepolia 84532)',
+        `${lockStatus} | Base Sepolia (${baseSepolia.id})`,
+      ],
+    ];
+
+    const csvContent = `\uFEFF${rows.map(([k, v]) => `${escapeCsv(k)},${escapeCsv(v)}`).join('\r\n')}\r\n`;
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'laporan-pph-final-kora.csv';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
   async function handleSettleTaxCycle() {
     if (!canSettleTaxNow) return;
     if (!canWalletSettleTax) {
@@ -812,11 +856,21 @@ export function VaultDashboardTab({
         {/* Card 3: Cadangan Pajak PPh 0.5% */}
         <article className="kora-panel flex flex-col justify-between p-6 sm:p-7">
           <div>
-            <div className="flex items-center justify-between">
-              <h2 className="t-card-title">Cadangan pajak PPh</h2>
-              <span className="font-mono text-[13px] tabular-nums text-[#E5A024]">
-                0,5% · PP 55/2022
-              </span>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="t-card-title">Cadangan pajak PPh</h2>
+                <span className="font-mono text-[13px] tabular-nums text-[#E5A024]">
+                  0,5% · PP 55/2022
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleExportTaxCsv}
+                className="kora-btn kora-btn--secondary !min-h-[34px] !px-3 text-[12px]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export Laporan Pajak (CSV)</span>
+              </button>
             </div>
 
             <p className="t-stat mt-4 font-mono text-[var(--ink)]">
