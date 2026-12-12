@@ -30,8 +30,7 @@ interface QrisCashierTabProps {
 
 type PaymentCurrency = 'IDRX' | 'USDC';
 
-const PRESET_AMOUNTS_IDR = [25_000, 50_000, 100_000, 160_000, 500_000];
-const PRESET_AMOUNTS_USDC = [5, 10, 15, 25, 50];
+const PRESET_AMOUNTS_IDR = [15_000, 50_000, 100_000, 250_000];
 const DEFAULT_FX_RATE_IDR = 16_000;
 
 function formatCleanUsdcInput(val: number): string {
@@ -137,6 +136,16 @@ export function QrisCashierTab({
     const normalized =
       parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : sanitized;
     setAmountInput(normalized);
+  }
+
+  function handleSelectPresetIdr(presetIdr: number) {
+    if (isSubmitting) return;
+    setErrorMessage(null);
+    if (currency === 'USDC') {
+      setAmountInput(formatCleanUsdcInput(presetIdr / effectiveRate));
+    } else {
+      setAmountInput(String(presetIdr));
+    }
   }
 
   const invoiceId = `${currency === 'USDC' ? 'FX' : 'INV'}-${invoiceSeed}`;
@@ -336,44 +345,35 @@ export function QrisCashierTab({
             </div>
 
             {/* Preset Amount Buttons (40px tap targets) */}
-            <div className="mt-3 flex flex-wrap gap-2">
-              {currency === 'USDC'
-                ? PRESET_AMOUNTS_USDC.map((presetUsdc) => {
-                    const isSelected = Math.abs(numericUsdcAmount - presetUsdc) < 1e-6;
-                    return (
-                      <button
-                        key={presetUsdc}
-                        type="button"
-                        disabled={isSubmitting}
-                        onClick={() => setAmountInput(String(presetUsdc))}
-                        className={`min-h-[40px] rounded-[var(--r-btn)] px-3.5 font-mono text-[14px] tabular-nums transition-colors ${
-                          isSelected
-                            ? 'bg-[var(--ink)] font-medium text-[var(--g-main)]'
-                            : 'border border-[var(--line-strong)] text-[var(--c-text)] hover:border-[var(--ink)]'
-                        }`}
-                      >
-                        ${presetUsdc} USDC
-                      </button>
-                    );
-                  })
-                : PRESET_AMOUNTS_IDR.map((presetIdr) => {
-                    const isSelected = effectiveIdrAmount === presetIdr;
-                    return (
-                      <button
-                        key={presetIdr}
-                        type="button"
-                        disabled={isSubmitting}
-                        onClick={() => setAmountInput(String(presetIdr))}
-                        className={`min-h-[40px] rounded-[var(--r-btn)] px-3.5 font-mono text-[14px] tabular-nums transition-colors ${
-                          isSelected
-                            ? 'bg-[var(--ink)] font-medium text-[var(--g-main)]'
-                            : 'border border-[var(--line-strong)] text-[var(--c-text)] hover:border-[var(--ink)]'
-                        }`}
-                      >
-                        {formatIDR(presetIdr, false)}
-                      </button>
-                    );
-                  })}
+            <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Preset nominal cepat">
+              {PRESET_AMOUNTS_IDR.map((presetIdr) => {
+                const expectedUsdc = Number((presetIdr / effectiveRate).toFixed(4));
+                const isSelected =
+                  currency === 'USDC'
+                    ? Math.abs(numericUsdcAmount - expectedUsdc) < 1e-6
+                    : effectiveIdrAmount === presetIdr;
+                return (
+                  <button
+                    key={presetIdr}
+                    type="button"
+                    aria-pressed={isSelected}
+                    disabled={isSubmitting}
+                    onClick={() => handleSelectPresetIdr(presetIdr)}
+                    className={`min-h-[40px] rounded-[var(--r-btn)] border px-3.5 font-mono text-[14px] tabular-nums transition-colors ${
+                      isSelected
+                        ? 'border-[var(--action)] bg-[var(--action)]/15 font-medium text-[var(--ink)]'
+                        : 'border-[var(--line-strong)] bg-transparent text-[var(--c-text)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    <span>{formatIDR(presetIdr, false)}</span>
+                    {currency === 'USDC' && (
+                      <span className="ml-1.5 text-[12px] text-[var(--muted)]">
+                        ({formatUSDC(expectedUsdc)})
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
 
             {currency === 'USDC' && (
