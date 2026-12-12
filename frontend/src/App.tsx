@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAccount, useConnect, useDisconnect, useSwitchChain } from 'wagmi';
 import { baseSepolia } from 'wagmi/chains';
 import { isAddress, type Address } from 'viem';
@@ -99,6 +99,7 @@ export default function App() {
   const [isEditingMerchant, setIsEditingMerchant] = useState(false);
   const [isOnboardingModalOpen, setIsOnboardingModalOpen] = useState(false);
   const [copiedMerchant, setCopiedMerchant] = useState(false);
+  const copyTimeoutRef = useRef<number | null>(null);
   const [sessionTransactions, setSessionTransactions] = useState<SplitTransactionItem[]>([]);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
@@ -257,11 +258,25 @@ export default function App() {
     try {
       await navigator.clipboard.writeText(activeMerchantAddress);
       setCopiedMerchant(true);
-      setTimeout(() => setCopiedMerchant(false), 1600);
+      if (copyTimeoutRef.current !== null) {
+        window.clearTimeout(copyTimeoutRef.current);
+      }
+      copyTimeoutRef.current = window.setTimeout(() => {
+        setCopiedMerchant(false);
+        copyTimeoutRef.current = null;
+      }, 1500);
     } catch {
       // Clipboard API unavailable
     }
   }
+
+  useEffect(() => {
+    return () => {
+      if (copyTimeoutRef.current !== null) {
+        window.clearTimeout(copyTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const wrongNetwork = isConnected && chainId !== baseSepolia.id;
   const relayerOnline = relayerHealth?.status === 'ok';
@@ -413,26 +428,30 @@ export default function App() {
 
                 {/* Active Merchant Selector Group (44px tap height) */}
                 <div className="flex min-h-[44px] items-center rounded-[var(--r-btn)] border border-[var(--line-strong)] bg-[var(--g-alt)]">
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyMerchant()}
-                    aria-label="Salin alamat EOA merchant aktif"
+                  <span
                     title={
                       activeMerchantProfile
                         ? `${activeMerchantProfile.label} (${activeMerchantAddress})`
                         : activeMerchantAddress
                     }
-                    className="inline-flex min-h-[42px] items-center gap-2 px-3 font-mono text-[13px] tabular-nums text-[var(--ink)] transition-colors hover:text-[var(--action)]"
+                    className="inline-flex min-h-[42px] items-center pl-3 pr-1.5 font-mono text-[13px] tabular-nums text-[var(--ink)]"
                   >
-                    <span>
-                      {isConfiguredAddress(activeMerchantAddress)
-                        ? shortenAddress(activeMerchantAddress, 4)
-                        : 'Pilih EOA'}
-                    </span>
+                    {isConfiguredAddress(activeMerchantAddress)
+                      ? shortenAddress(activeMerchantAddress, 4)
+                      : 'Pilih EOA'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyMerchant()}
+                    disabled={!isConfiguredAddress(activeMerchantAddress)}
+                    aria-label="Salin alamat EOA"
+                    title="Salin alamat EOA"
+                    className="inline-flex min-h-[42px] w-[34px] items-center justify-center text-[var(--muted)] transition-colors hover:text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
                     {copiedMerchant ? (
-                      <Check className="h-3.5 w-3.5 text-[var(--action)]" />
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
                     ) : (
-                      <Copy className="h-3.5 w-3.5 text-[var(--muted)]" />
+                      <Copy className="h-3.5 w-3.5" />
                     )}
                   </button>
                   <button
