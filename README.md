@@ -16,7 +16,7 @@
 - **Multi-Merchant 1-Click Onboarding & Cross-Currency Settlement (`USDC -> IDRX`)**  
   Aktivasi EOA *merchant* baru secara *gasless* (`0 ETH`) dan router likuiditas atomik `KoraSwapRouter` dengan proteksi *slippage guard* serta dukungan EIP-2612 `permit`.
 - **Institutional POS Terminal**  
-  Generator EMVCo QRIS dinamis, pemilih mata uang pembayaran (`IDRX`/`USDC`), dan ekspor laporan pajak PPh Final `0,5%` dalam format `CSV`.
+  Generator EMVCo QRIS dinamis, pemilih mata uang pembayaran (`IDRX`/`USDC`), dan ekspor laporan pajak PPh Final `0,5%` dalam format `CSV`
 
 ---
 
