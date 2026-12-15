@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.28;
+
+import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
+
+import {MockIDRX} from "../src/MockIDRX.sol";
+import {MockUSDC} from "../src/MockUSDC.sol";
+import {MockUsdcIdrxOracle} from "../src/MockUsdcIdrxOracle.sol";
+import {TaxEscrowVault} from "../src/TaxEscrowVault.sol";
+import {IDRXSavingsVault} from "../src/IDRXSavingsVault.sol";
+import {MerchantAccount7702} from "../src/MerchantAccount7702.sol";
+import {KoraSwapRouter} from "../src/KoraSwapRouter.sol";
+
+/**
+ * @title OracleValidationTest
+ * @notice Unit test ketahanan oracle kurs `USDC <-> IDRX` (Cicilan 1):
+ *         1. Konversi & auto-sweep berhasil ketika harga oracle valid (> 0) dan masih segar (<= 1 jam).
+ *         2. Transaksi revert dengan `StaleOraclePrice(updatedAt, MAX_ORACLE_STALENESS)` saat melewati 1 jam.
+ *         3. Transaksi revert dengan `InvalidOraclePrice()` saat harga oracle bernilai `0` atau negatif.
+ */
+contract OracleValidationTest is Test {
+    MockIDRX internal idrx;
+    MockUSDC internal usdc;
+    MockUsdcIdrxOracle internal oracleFeed;
+    TaxEscrowVault internal taxVault;
+    IDRXSavingsVault internal savingsVault;
+    MerchantAccount7702 internal merchantImpl;
+    KoraSwapRouter internal swapRouter;
+
+    address internal admin;
+    address internal strategist;
+    address internal tourist;
+    address internal merchant;
+    uint256 internal merchantPk;
+
+    uint8 internal constant ORACLE_DECIMALS = 8; // Standar Chainlink USD/IDR 8 desimal
+    int256 internal constant INITIAL_ORACLE_ANSWER = 16_000e8; // 1 USDC = Rp 16.000 IDRX
+    uint256 internal constant INITIAL_RATE_18 = 16_000e18;
+    uint256 internal constant INITIAL_ROUTER_RESERVE = 1_000_000_000e18;
+
+    function setUp() public {
+        vm.warp(1_766_500_000);
+
+        admin = makeAddr("koraAdmin");
+        strategist = makeAddr("koraStrategist");
+        tourist = makeAddr("touristPayer");
+        (merchant, merchantPk) = makeAddrAndKey("merchantUmkm");
+
+        idrx = new MockIDRX();
+        usdc = new MockUSDC();
+        oracleFeed = new MockUsdcIdrxOracle(ORACLE_DECIMALS, INITIAL_ORACLE_ANSWER);
+        taxVault = new TaxEscrowVault(address(idrx));
+        savingsVault = new IDRXSavingsVault(idrx, admin, strategist);
+
+        merchantImpl = new MerchantAccount7702(address(idrx), address(taxVault), address(savingsVault));
+        swapRouter = new KoraSwapRouter(address(usdc), address(idrx), address(merchantImpl), admin, INITIAL_RATE_18);
+
+        merchantImpl.setProtocolSwapRouter(address(swapRouter));
+
+        // Hubungkan feed oracle Chainlink-compatible & suntikkan likuiditas IDRX
+        idrx.mint(admin, INITIAL_ROUTER_RESERVE);
+        vm.startPrank(admin);
+        swapRouter.setPriceOracle(address(oracleFeed));
+        idrx.approve(address(swapRouter), INITIAL_ROUTER_RESERVE);
+        swapRouter.supplyIdrxLiquidity(INITIAL_ROUTER_RESERVE);
+        vm.stopPrank();
+
+        // Delegasikan EOA merchant ke singleton MerchantAccount7702 & aktifkan auto-sweep OpEx cap Rp 25.000
+        Vm.SignedDelegation memory auth = vm.signDelegation(address(merchantImpl), merchantPk);
+        vm.attachDelegation(auth);
+        vm.prank(merchant);
+        MerchantAccount7702(payable(merchant)).configureSweep(25_000e18, true);
+    }
+
+    function test_ConversionAndAutoSweepSucceeds_WhenOracleFreshAndAtExactOneHourBoundary() public {
+        assertEq(swapRouter.MAX_ORACLE_STALENESS(), 1 hours);
+        uint256 initialUpdatedAt = oracleFeed.latestUpdatedAt();
+
+        // 1. Segar (usia 30 menit < 1 jam): 10 USDC -> Rp 160.000 IDRX
+        // Pajak 0.5% = Rp 800, Tabungan dasar 79.5% = Rp 127.200, OpEx awal 20% = Rp 32.000
+        // Karena OpEx cap = Rp 25.000, kelebihan Rp 7.000 otomatis di-sweep ke IDRXSavingsVault
+        vm.warp(initialUpdatedAt + 30 minutes);
+
+        usdc.faucet(tourist, 20e6);
+        vm.startPrank(tourist);
+        usdc.approve(address(swapRouter), 20e6);
+
+        (uint256 idrxOut1, MerchantAccount7702.SplitOutcome memory out1) =
+            swapRouter.swapUsdcAndSettle(merchant, 10e6, 160_000e18, keccak256("FRESH-30MIN"));
+
+        assertEq(idrxOut1, 160_000e18);
+        assertEq(out1.taxAmount, 800e18);
+        assertEq(out1.savingsAmount, 127_200e18);
+        assertEq(out1.sweptToVaultAmount, 7_000e18);
+        assertEq(out1.operationalAmount, 25_000e18);
+
+        // 2. Tepat di batas 1 jam (block.timestamp - updatedAt == MAX_ORACLE_STALENESS == 3600 detik): tetap valid!
+        vm.warp(initialUpdatedAt + 1 hours);
+
+        (uint256 idrxOut2, MerchantAccount7702.SplitOutcome memory out2) =
+            swapRouter.swapUsdcAndSettle(merchant, 10e6, 160_000e18, keccak256("FRESH-EXACT-1H"));
+        vm.stopPrank();
+
+        assertEq(idrxOut2, 160_000e18);
+        assertEq(out2.sweptToVaultAmount, 32_000e18, "Full 20% OpEx swept once merchant is at 25k OpEx cap");
+        assertEq(out2.operationalAmount, 0);
+        assertEq(idrx.balanceOf(merchant), 25_000e18);
+    }
+
+    function test_RevertWhen_OracleTimestampExceedsMaxStaleness() public {
+        uint256 lastUpdated = oracleFeed.latestUpdatedAt();
+        uint256 maxStaleness = swapRouter.MAX_ORACLE_STALENESS();
+
+        // Majukan waktu melewati batas MAX_ORACLE_STALENESS (1 jam + 1 detik)
+        vm.warp(lastUpdated + maxStaleness + 1);
+
+        usdc.faucet(tourist, 10e6);
+        vm.startPrank(tourist);
+        usdc.approve(address(swapRouter), 10e6);
+
+        vm.expectRevert(abi.encodeWithSelector(KoraSwapRouter.StaleOraclePrice.selector, lastUpdated, maxStaleness));
+        swapRouter.swapUsdcAndSettle(merchant, 10e6, 160_000e18, keccak256("STALE-EXTERNAL-FEED"));
+
+        vm.expectRevert(abi.encodeWithSelector(KoraSwapRouter.StaleOraclePrice.selector, lastUpdated, maxStaleness));
+        swapRouter.quoteUsdcToIdrx(10e6);
+        vm.stopPrank();
+
+        // Uji juga mode kurs internal on-chain (priceOracle == address(0)) ketika kedaluwarsa > 1 jam
+        vm.prank(admin);
+        swapRouter.setPriceOracle(address(0));
+
+        uint256 internalUpdatedAt = swapRouter.exchangeRateUpdatedAt();
+        vm.startPrank(tourist);
+        vm.expectRevert(
+            abi.encodeWithSelector(KoraSwapRouter.StaleOraclePrice.selector, internalUpdatedAt, maxStaleness)
+        );
+        swapRouter.swapUsdcAndSettle(merchant, 10e6, 160_000e18, keccak256("STALE-INTERNAL-RATE"));
+        vm.stopPrank();
+
+        // Setelah kurs diperbarui segar kembali, transaksi konversi langsung berhasil
+        vm.prank(admin);
+        swapRouter.setExchangeRate(16_200e18);
+
+        vm.prank(tourist);
+        (uint256 recoveredIdrxOut,) =
+            swapRouter.swapUsdcAndSettle(merchant, 10e6, 162_000e18, keccak256("REFRESHED-RATE"));
+        assertEq(recoveredIdrxOut, 162_000e18);
+    }
+
+    function test_RevertWhen_OraclePriceIsZeroOrNegative() public {
+        usdc.faucet(tourist, 10e6);
+        vm.prank(tourist);
+        usdc.approve(address(swapRouter), 10e6);
+
+        // 1. Harga oracle bernilai 0 -> wajib revert dengan InvalidOraclePrice()
+        oracleFeed.updateAnswer(0);
+
+        vm.prank(tourist);
+        vm.expectRevert(KoraSwapRouter.InvalidOraclePrice.selector);
+        swapRouter.swapUsdcAndSettle(merchant, 10e6, 0, keccak256("ZERO-ORACLE-PRICE"));
+
+        vm.expectRevert(KoraSwapRouter.InvalidOraclePrice.selector);
+        swapRouter.quoteUsdcToIdrx(10e6);
+
+        // 2. Harga oracle bernilai negatif -> wajib revert dengan InvalidOraclePrice()
+        oracleFeed.updateAnswer(-16_000e8);
+
+        vm.prank(tourist);
+        vm.expectRevert(KoraSwapRouter.InvalidOraclePrice.selector);
+        swapRouter.swapUsdcAndSettle(merchant, 10e6, 0, keccak256("NEGATIVE-ORACLE-PRICE"));
+
+        // 3. Upaya mengeset kurs internal bernilai 0 juga wajib ditolak dengan InvalidOraclePrice()
+        vm.prank(admin);
+        vm.expectRevert(KoraSwapRouter.InvalidOraclePrice.selector);
+        swapRouter.setExchangeRate(0);
+    }
+}
