@@ -9,6 +9,7 @@ import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {MerchantAccount7702} from "./MerchantAccount7702.sol";
+import {IPriceFeedOracle} from "./interfaces/IPriceFeedOracle.sol";
 
 /**
  * @title KoraSwapRouter
@@ -40,6 +41,9 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
     /// @notice Kurs referensi awal: `1 USDC = 16.000 IDRX` (dalam 18 desimal IDRX).
     uint256 public constant DEFAULT_EXCHANGE_RATE = 16_000e18;
 
+    /// @notice Batas maksimum usia pembaruan harga oracle sebelum kurs ditolak sebagai basi (`1 hours` = 3.600 detik).
+    uint256 public constant MAX_ORACLE_STALENESS = 1 hours;
+
     // =============================================================
     //                           IMMUTABLES
     // =============================================================
@@ -60,6 +64,12 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
     /// @notice Kurs konversi aktif dalam wei IDRX (18 desimal) per `1.000.000` unit (1 utuh) USDC.
     uint256 public exchangeRateIdrxPerUsdc;
 
+    /// @notice Timestamp pembaruan terakhir kurs internal on-chain (`exchangeRateIdrxPerUsdc`).
+    uint256 public exchangeRateUpdatedAt;
+
+    /// @notice Kontrak oracle harga eksternal opsional kompatibel Chainlink (`address(0)` = gunakan kurs internal).
+    IPriceFeedOracle public priceOracle;
+
     /// @notice Akumulasi historis volume `USDC` (6 desimal) yang ditukar melalui router.
     uint256 public totalUsdcSwapped;
 
@@ -74,6 +84,8 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
     // =============================================================
 
     event ExchangeRateUpdated(uint256 previousRateIdrxPerUsdc, uint256 newRateIdrxPerUsdc, address indexed governor);
+
+    event PriceOracleUpdated(address indexed previousOracle, address indexed newOracle, address indexed governor);
 
     event IdrxLiquiditySupplied(address indexed provider, uint256 amountIdrx, uint256 availableIdrxReserve);
 
@@ -99,6 +111,8 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
     error ZeroAddress();
     error ZeroAmount();
     error InvalidExchangeRate();
+    error InvalidOraclePrice();
+    error StaleOraclePrice(uint256 updatedAt, uint256 maxStaleness);
     error TokenPairIdentical();
     error MerchantNotDelegatedTo7702(address merchant, address expectedImplementation);
     error SlippageExceeded(uint256 actualIdrxOut, uint256 minIdrxOut);
@@ -133,6 +147,7 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
         IDRX = IERC20(idrx_);
         MERCHANT_ACCOUNT_IMPL = merchantAccountImpl_;
         exchangeRateIdrxPerUsdc = rate;
+        exchangeRateUpdatedAt = block.timestamp;
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin_);
         _grantRole(RATE_GOVERNOR_ROLE, admin_);
@@ -191,17 +206,26 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
     // =============================================================
 
     /**
-     * @notice Menghitung nominal `IDRX` (18 desimal) untuk input `usdcAmountIn` (6 desimal) pada kurs aktif.
+     * @notice Mengembalikan kurs konversi `USDC -> IDRX` (18 desimal) yang telah lolos uji validitas dan kesegaran oracle.
+     */
+    function getValidatedRate() external view returns (uint256 validatedRateIdrxPerUsdc) {
+        return _getValidatedRate();
+    }
+
+    /**
+     * @notice Menghitung nominal `IDRX` (18 desimal) untuk input `usdcAmountIn` (6 desimal) pada kurs tervalidasi.
      */
     function quoteUsdcToIdrx(uint256 usdcAmountIn) public view returns (uint256 idrxOut) {
-        return Math.mulDiv(usdcAmountIn, exchangeRateIdrxPerUsdc, USDC_UNIT);
+        uint256 rate = _getValidatedRate();
+        return Math.mulDiv(usdcAmountIn, rate, USDC_UNIT);
     }
 
     /**
      * @notice Menghitung tagihan `USDC` (6 desimal, dibulatkan ke atas) untuk mencapai target tagihan `targetIdrxOut` (18 desimal).
      */
     function quoteIdrxToUsdcExactOut(uint256 targetIdrxOut) public view returns (uint256 usdcAmountRequired) {
-        return Math.mulDiv(targetIdrxOut, USDC_UNIT, exchangeRateIdrxPerUsdc, Math.Rounding.Ceil);
+        uint256 rate = _getValidatedRate();
+        return Math.mulDiv(targetIdrxOut, USDC_UNIT, rate, Math.Rounding.Ceil);
     }
 
     /**
@@ -225,10 +249,21 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
      * @param newRateIdrxPerUsdc Nilai `IDRX` (18 desimal) untuk setiap `1 USDC` (`1e6` unit).
      */
     function setExchangeRate(uint256 newRateIdrxPerUsdc) external onlyRole(RATE_GOVERNOR_ROLE) {
-        if (newRateIdrxPerUsdc == 0) revert InvalidExchangeRate();
+        if (newRateIdrxPerUsdc == 0 || newRateIdrxPerUsdc > uint256(type(int256).max)) revert InvalidOraclePrice();
         uint256 previous = exchangeRateIdrxPerUsdc;
         exchangeRateIdrxPerUsdc = newRateIdrxPerUsdc;
+        exchangeRateUpdatedAt = block.timestamp;
         emit ExchangeRateUpdated(previous, newRateIdrxPerUsdc, msg.sender);
+    }
+
+    /**
+     * @notice Mengatur atau mencabut kontrak oracle harga eksternal kompatibel Chainlink oleh `RATE_GOVERNOR_ROLE`.
+     * @param newPriceOracle Alamat kontrak `IPriceFeedOracle` (`address(0)` untuk menggunakan kurs internal).
+     */
+    function setPriceOracle(address newPriceOracle) external onlyRole(RATE_GOVERNOR_ROLE) {
+        address previous = address(priceOracle);
+        priceOracle = IPriceFeedOracle(newPriceOracle);
+        emit PriceOracleUpdated(previous, newPriceOracle, msg.sender);
     }
 
     /**
@@ -273,7 +308,7 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
             revert MerchantNotDelegatedTo7702(merchant, MERCHANT_ACCOUNT_IMPL);
         }
 
-        uint256 rate = exchangeRateIdrxPerUsdc;
+        uint256 rate = _getValidatedRate();
         idrxOut = Math.mulDiv(usdcAmountIn, rate, USDC_UNIT);
 
         if (idrxOut < minIdrxOut) {
@@ -313,5 +348,62 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
             outcome.savingsAmount + outcome.sweptToVaultAmount,
             outcome.operationalAmount
         );
+    }
+
+    /**
+     * @notice Mengambil dan memvalidasi kurs oracle `USDC -> IDRX` (dinormalisasi ke 18 desimal IDRX per 1 USDC).
+     * @dev Memeriksa:
+     *      1. Harga oracle wajib `> 0` (revert `InvalidOraclePrice()` jika `<= 0`).
+     *      2. Kesegaran data wajib memenuhi `block.timestamp - updatedAt <= MAX_ORACLE_STALENESS`
+     *         (revert `StaleOraclePrice(updatedAt, MAX_ORACLE_STALENESS)` jika kedaluwarsa).
+     */
+    function _getValidatedRate() internal view returns (uint256 validatedRateIdrxPerUsdc) {
+        int256 rawPrice;
+        uint256 updatedAt;
+        uint8 feedDecimals;
+
+        IPriceFeedOracle oracle = priceOracle;
+        if (address(oracle) != address(0)) {
+            (uint80 roundId, int256 answer,, uint256 feedUpdatedAt, uint80 answeredInRound) = oracle.latestRoundData();
+            if (answer <= 0) {
+                revert InvalidOraclePrice();
+            }
+            if (
+                feedUpdatedAt == 0 || answeredInRound < roundId || feedUpdatedAt > block.timestamp
+                    || block.timestamp - feedUpdatedAt > MAX_ORACLE_STALENESS
+            ) {
+                revert StaleOraclePrice(feedUpdatedAt, MAX_ORACLE_STALENESS);
+            }
+            rawPrice = answer;
+            updatedAt = feedUpdatedAt;
+            feedDecimals = oracle.decimals();
+        } else {
+            uint256 storedRate = exchangeRateIdrxPerUsdc;
+            if (storedRate == 0 || storedRate > uint256(type(int256).max)) {
+                revert InvalidOraclePrice();
+            }
+            rawPrice = int256(storedRate);
+            updatedAt = exchangeRateUpdatedAt;
+            if (updatedAt == 0 || updatedAt > block.timestamp || block.timestamp - updatedAt > MAX_ORACLE_STALENESS) {
+                revert StaleOraclePrice(updatedAt, MAX_ORACLE_STALENESS);
+            }
+            feedDecimals = 18;
+        }
+
+        if (feedDecimals > 38) {
+            revert InvalidOraclePrice();
+        }
+
+        uint256 unsignedPrice = uint256(rawPrice);
+        if (feedDecimals == 18) {
+            validatedRateIdrxPerUsdc = unsignedPrice;
+        } else if (feedDecimals < 18) {
+            validatedRateIdrxPerUsdc = unsignedPrice * (10 ** (18 - feedDecimals));
+        } else {
+            validatedRateIdrxPerUsdc = unsignedPrice / (10 ** (feedDecimals - 18));
+            if (validatedRateIdrxPerUsdc == 0) {
+                revert InvalidOraclePrice();
+            }
+        }
     }
 }
