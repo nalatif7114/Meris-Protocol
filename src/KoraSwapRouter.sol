@@ -50,6 +50,9 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
     /// @notice Toleransi deviasi kurs maksimum (`5,00% = 500 bps`) terhadap `anchorExchangeRate` sebelum circuit breaker aktif.
     uint256 public constant MAX_FX_DEVIATION_BPS = 500;
 
+    /// @notice Toleransi slippage maksimum (`0,50% = 50 bps`) dari kuotasi kurs oracle tervalidasi (lantai keamanan `99,50%`).
+    uint256 public constant DEFAULT_MAX_SLIPPAGE_BPS = 50;
+
     // =============================================================
     //                           IMMUTABLES
     // =============================================================
@@ -140,6 +143,7 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
     error StaleOraclePrice(uint256 updatedAt, uint256 maxStaleness);
     error TokenPairIdentical();
     error MerchantNotDelegatedTo7702(address merchant, address expectedImplementation);
+    error SlippageFloorViolated(uint256 minRequiredIdrxOut, uint256 providedOrActualIdrxOut);
     error SlippageExceeded(uint256 actualIdrxOut, uint256 minIdrxOut);
     error InsufficientIdrxLiquidity(uint256 availableIdrx, uint256 requiredIdrx);
 
@@ -244,6 +248,13 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
     function quoteUsdcToIdrx(uint256 usdcAmountIn) public view returns (uint256 idrxOut) {
         uint256 rate = _getValidatedRate();
         return Math.mulDiv(usdcAmountIn, rate, USDC_UNIT);
+    }
+
+    /**
+     * @notice Menghitung lantai keamanan minimum `minIdrxOut` (`99,50%` dari kuotasi oracle tervalidasi) untuk `usdcAmountIn`.
+     */
+    function computeOracleMinOut(uint256 usdcAmountIn) external view returns (uint256 minRequiredIdrxOut) {
+        return _computeOracleMinOut(usdcAmountIn, _getValidatedRate());
     }
 
     /**
@@ -370,10 +381,22 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
             return (0, outcome);
         }
 
+        // Dynamic Slippage Guard (2 Lapis):
+        // 1. Cegah relayer/pemanggil menyetel minIdrxOut di bawah lantai oracle 99,50% (mis. minIdrxOut = 0)
+        uint256 oracleMinOut = _computeOracleMinOut(usdcAmountIn, rate);
+        if (minIdrxOut < oracleMinOut) {
+            revert SlippageFloorViolated(oracleMinOut, minIdrxOut);
+        }
+
+        // 2. Pastikan output konversi aktual memenuhi effectiveMinOut = max(minIdrxOut, oracleMinOut)
+        uint256 effectiveMinOut = minIdrxOut > oracleMinOut ? minIdrxOut : oracleMinOut;
         idrxOut = Math.mulDiv(usdcAmountIn, rate, USDC_UNIT);
 
-        if (idrxOut < minIdrxOut) {
-            revert SlippageExceeded(idrxOut, minIdrxOut);
+        if (idrxOut < oracleMinOut) {
+            revert SlippageFloorViolated(oracleMinOut, idrxOut);
+        }
+        if (idrxOut < effectiveMinOut) {
+            revert SlippageExceeded(idrxOut, effectiveMinOut);
         }
 
         uint256 reserve = IDRX.balanceOf(address(this));
@@ -467,6 +490,18 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
                 revert InvalidOraclePrice();
             }
         }
+    }
+
+    /**
+     * @notice Menghitung lantai minimum `IDRX` (`99,50%` dari output teoretis kurs oracle tervalidasi).
+     */
+    function _computeOracleMinOut(uint256 usdcAmount, uint256 validatedRate)
+        internal
+        pure
+        returns (uint256 oracleMinIdrxOut)
+    {
+        uint256 theoreticalIdrxOut = Math.mulDiv(usdcAmount, validatedRate, USDC_UNIT);
+        return Math.mulDiv(theoreticalIdrxOut, BPS_DENOMINATOR - DEFAULT_MAX_SLIPPAGE_BPS, BPS_DENOMINATOR);
     }
 
     /**
