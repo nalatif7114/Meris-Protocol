@@ -44,6 +44,12 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
     /// @notice Batas maksimum usia pembaruan harga oracle sebelum kurs ditolak sebagai basi (`1 hours` = 3.600 detik).
     uint256 public constant MAX_ORACLE_STALENESS = 1 hours;
 
+    /// @notice Penyebut basis poin (`100,00% = 10.000 bps`).
+    uint256 public constant BPS_DENOMINATOR = 10_000;
+
+    /// @notice Toleransi deviasi kurs maksimum (`5,00% = 500 bps`) terhadap `anchorExchangeRate` sebelum circuit breaker aktif.
+    uint256 public constant MAX_FX_DEVIATION_BPS = 500;
+
     // =============================================================
     //                           IMMUTABLES
     // =============================================================
@@ -70,6 +76,15 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
     /// @notice Kontrak oracle harga eksternal opsional kompatibel Chainlink (`address(0)` = gunakan kurs internal).
     IPriceFeedOracle public priceOracle;
 
+    /// @notice Kurs jangkar terakhir yang tervalidasi dalam batas volatilitas normal (18 desimal IDRX per 1 USDC).
+    uint256 public anchorExchangeRate;
+
+    /// @notice Status apakah FX circuit breaker sedang aktif akibat lonjakan/kejatuhan kurs > `MAX_FX_DEVIATION_BPS`.
+    bool public circuitBreakerTripped;
+
+    /// @notice Akumulasi historis `USDC` (6 desimal) yang dialihkan langsung ke kustodi OpEx merchant saat fallback aktif.
+    uint256 public totalUsdcHeldInOpexFallback;
+
     /// @notice Akumulasi historis volume `USDC` (6 desimal) yang ditukar melalui router.
     uint256 public totalUsdcSwapped;
 
@@ -86,6 +101,16 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
     event ExchangeRateUpdated(uint256 previousRateIdrxPerUsdc, uint256 newRateIdrxPerUsdc, address indexed governor);
 
     event PriceOracleUpdated(address indexed previousOracle, address indexed newOracle, address indexed governor);
+
+    event FxCircuitBreakerTriggered(
+        address indexed merchant,
+        uint256 anchorRate,
+        uint256 currentRate,
+        uint256 deviationBps,
+        uint256 usdcHeldInOpex
+    );
+
+    event FxCircuitBreakerReset(uint256 previousAnchorRate, uint256 newAnchorRate, address indexed operator);
 
     event IdrxLiquiditySupplied(address indexed provider, uint256 amountIdrx, uint256 availableIdrxReserve);
 
@@ -148,6 +173,7 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
         MERCHANT_ACCOUNT_IMPL = merchantAccountImpl_;
         exchangeRateIdrxPerUsdc = rate;
         exchangeRateUpdatedAt = block.timestamp;
+        anchorExchangeRate = rate;
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin_);
         _grantRole(RATE_GOVERNOR_ROLE, admin_);
@@ -267,6 +293,25 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
     }
 
     /**
+     * @notice Memulihkan FX circuit breaker ke mode konversi normal dengan menetapkan `anchorExchangeRate` baru
+     *         setelah volatilitas kurs mereda.
+     * @dev Dapat dipanggil oleh pemegang `RATE_GOVERNOR_ROLE` (operator) maupun `DEFAULT_ADMIN_ROLE` (owner).
+     * @param newAnchorRate Kurs jangkar baru dalam 18 desimal IDRX per 1 USDC (`> 0`).
+     */
+    function resetCircuitBreaker(uint256 newAnchorRate) external {
+        if (!hasRole(RATE_GOVERNOR_ROLE, msg.sender) && !hasRole(DEFAULT_ADMIN_ROLE, msg.sender)) {
+            revert AccessControlUnauthorizedAccount(msg.sender, RATE_GOVERNOR_ROLE);
+        }
+        if (newAnchorRate == 0 || newAnchorRate > uint256(type(int256).max)) {
+            revert InvalidOraclePrice();
+        }
+        uint256 previousAnchor = anchorExchangeRate;
+        anchorExchangeRate = newAnchorRate;
+        circuitBreakerTripped = false;
+        emit FxCircuitBreakerReset(previousAnchor, newAnchorRate, msg.sender);
+    }
+
+    /**
      * @notice Menarik cadangan token (`USDC` hasil penukaran atau kelebihan `IDRX`) oleh admin protokol.
      */
     function withdrawReserve(address token, address to, uint256 amount)
@@ -309,6 +354,22 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
         }
 
         uint256 rate = _getValidatedRate();
+        uint256 currentAnchor = anchorExchangeRate;
+        uint256 deviationBps = _calculateDeviationBps(currentAnchor, rate);
+
+        // Graceful OpEx Fallback: jangan tolak pembayaran pelanggan saat volatilitas ekstrem (> 5%) atau breaker aktif
+        if (circuitBreakerTripped || deviationBps > MAX_FX_DEVIATION_BPS) {
+            if (!circuitBreakerTripped) {
+                circuitBreakerTripped = true;
+            }
+            totalUsdcHeldInOpexFallback += usdcAmountIn;
+
+            USDC.safeTransferFrom(payer, merchant, usdcAmountIn);
+
+            emit FxCircuitBreakerTriggered(merchant, currentAnchor, rate, deviationBps, usdcAmountIn);
+            return (0, outcome);
+        }
+
         idrxOut = Math.mulDiv(usdcAmountIn, rate, USDC_UNIT);
 
         if (idrxOut < minIdrxOut) {
@@ -321,6 +382,7 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
         }
 
         // Effects sebelum Interactions (CEI Pattern)
+        anchorExchangeRate = rate;
         totalUsdcSwapped += usdcAmountIn;
         totalIdrxSettled += idrxOut;
         unchecked {
@@ -405,5 +467,20 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
                 revert InvalidOraclePrice();
             }
         }
+    }
+
+    /**
+     * @notice Menghitung besarnya deviasi kurs dalam basis poin (dibulatkan ke atas agar deviasi > 5,00% sekecil apa pun tertangkap).
+     */
+    function _calculateDeviationBps(uint256 anchorRate, uint256 currentRate)
+        internal
+        pure
+        returns (uint256 deviationBps)
+    {
+        if (anchorRate == 0 || anchorRate == currentRate) {
+            return 0;
+        }
+        uint256 diff = currentRate > anchorRate ? currentRate - anchorRate : anchorRate - currentRate;
+        return Math.mulDiv(diff, BPS_DENOMINATOR, anchorRate, Math.Rounding.Ceil);
     }
 }

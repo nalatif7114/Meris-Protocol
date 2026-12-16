@@ -175,4 +175,135 @@ contract OracleValidationTest is Test {
         vm.expectRevert(KoraSwapRouter.InvalidOraclePrice.selector);
         swapRouter.setExchangeRate(0);
     }
+
+    // =============================================================
+    //  CICILAN 2: FX VOLATILITY CIRCUIT BREAKER & OPEX FALLBACK
+    // =============================================================
+
+    function test_FxFluctuationWithinOrExactFivePercent_ExecutesNormalSplitAndUpdatesAnchor() public {
+        assertEq(swapRouter.MAX_FX_DEVIATION_BPS(), 500);
+        assertEq(swapRouter.anchorExchangeRate(), 16_000e18);
+        assertFalse(swapRouter.circuitBreakerTripped());
+
+        usdc.faucet(tourist, 20e6);
+        vm.startPrank(tourist);
+        usdc.approve(address(swapRouter), 20e6);
+
+        // 1. Fluktuasi di bawah 5% (-2,5% dari 16.000 -> 15.600 = 250 bps <= 500 bps)
+        oracleFeed.updateAnswer(15_600e8);
+        (uint256 idrxOut1, MerchantAccount7702.SplitOutcome memory out1) =
+            swapRouter.swapUsdcAndSettle(merchant, 10e6, 156_000e18, keccak256("FX-WITHIN-5PCT"));
+
+        assertFalse(swapRouter.circuitBreakerTripped());
+        assertEq(swapRouter.anchorExchangeRate(), 15_600e18, "Anchor rate must auto-update after normal tx");
+        assertEq(idrxOut1, 156_000e18);
+        assertEq(out1.taxAmount, 780e18); // 0.5%
+        assertEq(out1.savingsAmount, 124_020e18); // 79.5%
+        assertEq(out1.sweptToVaultAmount, 6_200e18); // 31.200 OpEx - 25.000 cap
+        assertEq(out1.operationalAmount, 25_000e18);
+        assertEq(usdc.balanceOf(merchant), 0);
+
+        // 2. Fluktuasi tepat 5,00% (+5,00% dari anchor baru 15.600 -> 16.380 = 500 bps == MAX_FX_DEVIATION_BPS)
+        oracleFeed.updateAnswer(16_380e8);
+        (uint256 idrxOut2, MerchantAccount7702.SplitOutcome memory out2) =
+            swapRouter.swapUsdcAndSettle(merchant, 10e6, 163_800e18, keccak256("FX-EXACT-5PCT"));
+        vm.stopPrank();
+
+        assertFalse(swapRouter.circuitBreakerTripped());
+        assertEq(swapRouter.anchorExchangeRate(), 16_380e18, "Anchor rate must update at exact 5% boundary");
+        assertEq(idrxOut2, 163_800e18);
+        assertEq(out2.taxAmount, 819e18);
+        assertEq(out2.savingsAmount, 130_221e18);
+        assertEq(out2.sweptToVaultAmount, 32_760e18); // OpEx sudah di cap 25.000, seluruh 20% di-sweep
+        assertEq(out2.operationalAmount, 0);
+        assertEq(usdc.balanceOf(merchant), 0);
+    }
+
+    function test_FxSpikeAboveFivePercent_TriggersCircuitBreakerAndHoldsUsdcInMerchantOpEx() public {
+        // Lonjakan kurs +10% (16.000 -> 17.600 = 1.000 bps > 500 bps)
+        oracleFeed.updateAnswer(17_600e8);
+
+        uint256 usdcIn = 15e6;
+        usdc.faucet(tourist, usdcIn);
+
+        vm.startPrank(tourist);
+        usdc.approve(address(swapRouter), usdcIn);
+
+        vm.expectEmit(true, false, false, true, address(swapRouter));
+        emit KoraSwapRouter.FxCircuitBreakerTriggered(merchant, 16_000e18, 17_600e18, 1_000, usdcIn);
+
+        (uint256 idrxOut, MerchantAccount7702.SplitOutcome memory out) =
+            swapRouter.swapUsdcAndSettle(merchant, usdcIn, 240_000e18, keccak256("FX-SPIKE-10PCT"));
+        vm.stopPrank();
+
+        // Pembayaran TIDAK revert, konversi & auto-sweep dilewati, USDC utuh masuk ke saldo OpEx merchant
+        assertTrue(swapRouter.circuitBreakerTripped());
+        assertEq(swapRouter.anchorExchangeRate(), 16_000e18, "Anchor rate must not update when breaker trips");
+        assertEq(idrxOut, 0);
+        assertEq(out.taxAmount, 0);
+        assertEq(out.savingsAmount, 0);
+        assertEq(out.sweptToVaultAmount, 0);
+        assertEq(out.operationalAmount, 0);
+
+        assertEq(usdc.balanceOf(merchant), usdcIn, "Full USDC must land directly in merchant OpEx custody");
+        assertEq(idrx.balanceOf(merchant), 0);
+        assertEq(taxVault.merchantLockedBalance(merchant), 0);
+        assertEq(savingsVault.balanceOf(merchant), 0);
+        assertEq(swapRouter.availableIdrxReserve(), INITIAL_ROUTER_RESERVE);
+    }
+
+    function test_FxCrashAboveFivePercent_AndNormalConversionRestoredAfterResetCircuitBreaker() public {
+        // 1. Kejatuhan kurs -10% (16.000 -> 14.400 = 1.000 bps > 500 bps)
+        // Meski pembayar menyertakan minIdrxOut 160.000 IDRX (ekspektasi pra-crash), pembayaran tetap tidak revert
+        oracleFeed.updateAnswer(14_400e8);
+
+        usdc.faucet(tourist, 35e6);
+        vm.startPrank(tourist);
+        usdc.approve(address(swapRouter), 35e6);
+
+        vm.expectEmit(true, false, false, true, address(swapRouter));
+        emit KoraSwapRouter.FxCircuitBreakerTriggered(merchant, 16_000e18, 14_400e18, 1_000, 10e6);
+
+        (uint256 fallbackIdrxOut,) =
+            swapRouter.swapUsdcAndSettle(merchant, 10e6, 160_000e18, keccak256("FX-CRASH-10PCT"));
+        assertEq(fallbackIdrxOut, 0);
+        assertTrue(swapRouter.circuitBreakerTripped());
+        assertEq(usdc.balanceOf(merchant), 10e6);
+
+        // 2. Selama circuitBreakerTripped == true (sebelum di-reset), transaksi berikutnya tetap masuk ke fallback OpEx
+        oracleFeed.updateAnswer(16_000e8);
+        vm.expectEmit(true, false, false, true, address(swapRouter));
+        emit KoraSwapRouter.FxCircuitBreakerTriggered(merchant, 16_000e18, 16_000e18, 0, 5e6);
+
+        swapRouter.swapUsdcAndSettle(merchant, 5e6, 80_000e18, keccak256("STILL-TRIPPED"));
+        vm.stopPrank();
+        assertEq(usdc.balanceOf(merchant), 15e6);
+
+        // 3. Pihak tidak berwenang dilarang me-reset circuit breaker
+        vm.prank(tourist);
+        vm.expectRevert();
+        swapRouter.resetCircuitBreaker(14_500e18);
+
+        // 4. Operator/Admin memanggil resetCircuitBreaker ke ekuilibrium pasar baru (Rp 14.500/USDC)
+        oracleFeed.updateAnswer(14_500e8);
+        vm.prank(admin);
+        swapRouter.resetCircuitBreaker(14_500e18);
+
+        assertFalse(swapRouter.circuitBreakerTripped());
+        assertEq(swapRouter.anchorExchangeRate(), 14_500e18);
+
+        // 5. Pembayaran 20 USDC berikutnya kembali menjalankan konversi USDC -> IDRX + 3-way split + auto-sweep normal
+        // 20 USDC * 14.500 = Rp 290.000 IDRX -> Pajak 1.450, Tabungan dasar 230.550, OpEx awal 58.000 (cap 25.000 -> sweep 33.000)
+        vm.prank(tourist);
+        (uint256 normalIdrxOut, MerchantAccount7702.SplitOutcome memory recoveredOut) =
+            swapRouter.swapUsdcAndSettle(merchant, 20e6, 290_000e18, keccak256("POST-RESET-NORMAL"));
+
+        assertEq(normalIdrxOut, 290_000e18);
+        assertEq(recoveredOut.taxAmount, 1_450e18);
+        assertEq(recoveredOut.savingsAmount, 230_550e18);
+        assertEq(recoveredOut.sweptToVaultAmount, 33_000e18);
+        assertEq(recoveredOut.operationalAmount, 25_000e18);
+        assertEq(idrx.balanceOf(merchant), 25_000e18);
+        assertEq(usdc.balanceOf(merchant), 15e6, "Prior fallback USDC balance in merchant OpEx remains intact");
+    }
 }
