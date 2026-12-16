@@ -3,12 +3,7 @@ pragma solidity ^0.8.28;
 
 import {IPriceFeedOracle} from "./interfaces/IPriceFeedOracle.sol";
 
-/**
- * @title MockUsdcIdrxOracle
- * @author Meris Protocol (Kora-PayFi) Engineering
- * @notice Kontrak simulasi oracle kurs `USDC / IDRX` kompatibel Chainlink `AggregatorV3Interface`
- *         untuk pengujian ketahanan *staleness* dan *price sanity check* di Foundry maupun testnet.
- */
+/// @notice Chainlink-compatible mock `USDC / IDRX` price feed for testing oracle staleness and sanity guards.
 contract MockUsdcIdrxOracle is IPriceFeedOracle {
     uint8 public immutable override decimals;
 
@@ -25,11 +20,13 @@ contract MockUsdcIdrxOracle is IPriceFeedOracle {
         _setRoundData(1, initialAnswer_, block.timestamp, block.timestamp, 1);
     }
 
+    /// @notice Pushes a new oracle answer stamped at `block.timestamp`.
     function updateAnswer(int256 newAnswer) external {
         uint80 nextRound = latestRoundId + 1;
         _setRoundData(nextRound, newAnswer, block.timestamp, block.timestamp, nextRound);
     }
 
+    /// @notice Sets explicit round metadata for testing stale or incomplete oracle rounds.
     function updateRoundData(
         uint80 roundId_,
         int256 answer_,

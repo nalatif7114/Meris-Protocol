@@ -231,11 +231,7 @@ export function QrisCashierTab({
 
   return (
     <div className="kora-grid items-start gap-y-12">
-      {/* =================================================================== */}
-      {/* LEFT 7 COLUMNS: OPEN CASHIER WORKSPACE (Zero Nested Box Clutter)    */}
-      {/* =================================================================== */}
       <div className="space-y-10 lg:col-span-7">
-        {/* Heading & Quick Cashier Switch */}
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--line)] pb-6">
           <div>
             <h1 className="t-h3">Kasir QRIS dinamis</h1>
@@ -256,7 +252,6 @@ export function QrisCashierTab({
           )}
         </div>
 
-        {/* Stage 7 Currency Switcher (44px accessible tablist) */}
         <div>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div
@@ -302,7 +297,6 @@ export function QrisCashierTab({
             </span>
           </div>
 
-          {/* Tagihan Input Field */}
           <div className="mt-6">
             <label htmlFor="qris-amount" className="kora-field-label">
               {currency === 'USDC'
@@ -344,7 +338,6 @@ export function QrisCashierTab({
               )}
             </div>
 
-            {/* Preset Amount Buttons (40px tap targets) */}
             <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Preset nominal cepat">
               {PRESET_AMOUNTS_IDR.map((presetIdr) => {
                 const expectedUsdc = Number((presetIdr / effectiveRate).toFixed(4));
@@ -390,7 +383,6 @@ export function QrisCashierTab({
           </div>
         </div>
 
-        {/* Open Allocation Ledger (.kora-rows directly on ground, zero box-in-box) */}
         <div className="border-t border-[var(--line)] pt-6">
           <div className="flex items-center justify-between">
             <h2 className="text-[15px] font-medium text-[var(--ink)]">
@@ -499,7 +491,6 @@ export function QrisCashierTab({
           </div>
         </div>
 
-        {/* Confirmed On-Chain Settlement Panel (Single Surface Panel, Ruled Rows Inside) */}
         {lastResult && (
           <section className="kora-panel p-6 sm:p-7" aria-label="Bukti penyelesaian transaksi">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-4">
@@ -612,12 +603,8 @@ export function QrisCashierTab({
         )}
       </div>
 
-      {/* =================================================================== */}
-      {/* RIGHT 5 COLUMNS: PHYSICAL PAPER QRIS STANDEE (1 Clean Card)         */}
-      {/* =================================================================== */}
       <div className="lg:col-span-5">
         <div className="overflow-hidden rounded-[var(--r-lg)] border border-white/[0.12] bg-[#F7F7F5] text-[#111114]">
-          {/* Paper Standee Header */}
           <div className="px-6 pb-4 pt-6">
             <div className="flex items-start justify-between gap-3 border-b border-zinc-200 pb-4">
               <div className="min-w-0">
@@ -648,7 +635,6 @@ export function QrisCashierTab({
             </div>
           </div>
 
-          {/* Scannable QR Viewport */}
           <div className="flex justify-center px-6 pb-6">
             <div className="relative inline-block rounded-[8px] border border-zinc-200 bg-white p-4">
               <span className="pointer-events-none absolute left-2 top-2 h-3 w-3 border-l-2 border-t-2 border-zinc-900" />
@@ -666,14 +652,12 @@ export function QrisCashierTab({
             </div>
           </div>
 
-          {/* Perforated Divider */}
           <div className="relative flex items-center py-2">
             <span className="absolute -left-2.5 h-5 w-5 rounded-full bg-[var(--g-main)]" />
             <div className="receipt-perforation mx-4 h-px w-full" />
             <span className="absolute -right-2.5 h-5 w-5 rounded-full bg-[var(--g-main)]" />
           </div>
 
-          {/* Receipt Footer Rows */}
           <dl className="divide-y divide-zinc-200/80 px-6 pb-6 pt-2 text-[14px]">
             <div className="flex items-center justify-between py-2.5">
               <dt className="text-zinc-500">Akun EOA penerima</dt>

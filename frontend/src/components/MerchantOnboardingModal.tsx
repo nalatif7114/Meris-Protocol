@@ -291,7 +291,6 @@ export function MerchantOnboardingModal({
         className="kora-panel w-full max-w-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Modal Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[var(--line)] px-6 py-5 sm:px-8">
           <div>
             <p className="t-label">Delegasi EIP-7702 Type 0x04 · 0 ETH biaya gas</p>
@@ -314,7 +313,6 @@ export function MerchantOnboardingModal({
         <div className="p-6 sm:p-8">
           {!onboardResult ? (
             <>
-              {/* Store Name Input */}
               <div className="mb-8">
                 <label htmlFor="merchant-store-label" className="kora-field-label">
                   Nama gerai atau kasir
@@ -331,9 +329,7 @@ export function MerchantOnboardingModal({
                 />
               </div>
 
-              {/* Two Clean Divided Columns (Zero Nested Card-Inside-Card!) */}
               <div className="grid grid-cols-1 gap-8 border-t border-[var(--line)] pt-8 sm:grid-cols-2 sm:gap-0 sm:divide-x sm:divide-[var(--line)]">
-                {/* Option A: Connected Browser Wallet */}
                 <div className="flex flex-col justify-between sm:pr-8">
                   <div>
                     <div className="flex items-center justify-between gap-2">
@@ -398,7 +394,6 @@ export function MerchantOnboardingModal({
                   </div>
                 </div>
 
-                {/* Option B: 1-Click Instant Burner Cashier EOA */}
                 <div className="flex flex-col justify-between border-t border-[var(--line)] pt-8 sm:border-t-0 sm:pl-8 sm:pt-0">
                   <div>
                     <div className="flex items-center justify-between gap-2">
@@ -436,7 +431,6 @@ export function MerchantOnboardingModal({
                 </div>
               </div>
 
-              {/* Live Status & Error Line */}
               {progressStep && (
                 <p
                   role="status"
@@ -458,7 +452,6 @@ export function MerchantOnboardingModal({
               )}
             </>
           ) : (
-            /* Clean Ruled Confirmation View */
             <div>
               <div className="flex items-start gap-3">
                 <CheckCircle2 className="mt-1 h-5 w-5 shrink-0 text-[var(--action)]" />

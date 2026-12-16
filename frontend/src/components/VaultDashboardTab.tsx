@@ -72,13 +72,11 @@ export function VaultDashboardTab({
   const [actionNotice, setActionNotice] = useState<ActionNotice | null>(null);
   const [isSimulatingYield, setIsSimulatingYield] = useState(false);
 
-  // Modal 1: Kirim Dana Operasional (Gasless)
   const [showOperationalModal, setShowOperationalModal] = useState(false);
   const [opRecipient, setOpRecipient] = useState<string>('');
   const [opAmountInput, setOpAmountInput] = useState<string>('');
   const [isSendingOperational, setIsSendingOperational] = useState(false);
 
-  // Modal 2: Tarik Tabungan ERC-4626
   const [showSavingsModal, setShowSavingsModal] = useState(false);
   const [savingsWithdrawMode, setSavingsWithdrawMode] = useState<'withdraw' | 'redeem'>('redeem');
   const [savingsWithdrawInput, setSavingsWithdrawInput] = useState<string>('');
@@ -279,7 +277,7 @@ export function VaultDashboardTab({
 
       setOnChainLogs(mapped);
     } catch {
-      // Tetap tampilkan riwayat dari Relayer API apabila RPC membatasi getLogs
+      // Fallback to relayer API history when public RPC restricts getLogs range
     } finally {
       setIsLoadingLogs(false);
     }
@@ -594,7 +592,6 @@ export function VaultDashboardTab({
 
   return (
     <div className="space-y-12">
-      {/* Status Notification Strip */}
       {actionNotice && (
         <div
           role="status"
@@ -648,9 +645,6 @@ export function VaultDashboardTab({
         </div>
       )}
 
-      {/* =================================================================== */}
-      {/* OPEN TOP PORTFOLIO HEADER (Directly on Ground · Zero Box Clutter)   */}
-      {/* =================================================================== */}
       <section aria-label="Ringkasan total aset merchant" className="border-b border-[var(--line)] pb-8">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -699,7 +693,6 @@ export function VaultDashboardTab({
           </div>
         </div>
 
-        {/* Segmented Composition Bar */}
         <div className="mt-6">
           <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--g-alt)]">
             {totalPortfolioNum > 0 && (
@@ -737,11 +730,7 @@ export function VaultDashboardTab({
         </div>
       </section>
 
-      {/* =================================================================== */}
-      {/* 3 EQUAL-HEIGHT TREASURY CARDS (1 Box Deep · Ruled Rows Inside)      */}
-      {/* =================================================================== */}
       <section aria-label="Tiga brankas merchant" className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Card 1: Kas Operasional (20%) */}
         <article className="kora-panel flex flex-col justify-between p-6 sm:p-7">
           <div>
             <div className="flex items-center justify-between">
@@ -783,7 +772,6 @@ export function VaultDashboardTab({
           </div>
         </article>
 
-        {/* Card 2: Tabungan Berbunga sIDRX (79.5%) */}
         <article className="kora-panel flex flex-col justify-between p-6 sm:p-7">
           <div>
             <div className="flex items-center justify-between">
@@ -853,7 +841,6 @@ export function VaultDashboardTab({
           </div>
         </article>
 
-        {/* Card 3: Cadangan Pajak PPh 0.5% */}
         <article className="kora-panel flex flex-col justify-between p-6 sm:p-7">
           <div>
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -932,9 +919,6 @@ export function VaultDashboardTab({
         </article>
       </section>
 
-      {/* =================================================================== */}
-      {/* OPEN FINANCIAL AUDIT LEDGER (Directly on Ground · No Outer Box)     */}
-      {/* =================================================================== */}
       <section aria-label="Buku besar transaksi on-chain" className="border-t border-[var(--line)] pt-8">
         <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
           <div>
@@ -1018,9 +1002,6 @@ export function VaultDashboardTab({
         )}
       </section>
 
-      {/* =================================================================== */}
-      {/* MODAL 1: KIRIM DANA OPERASIONAL (EIP-2612 GASLESS PERMIT)           */}
-      {/* =================================================================== */}
       {showOperationalModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
@@ -1150,9 +1131,6 @@ export function VaultDashboardTab({
         </div>
       )}
 
-      {/* =================================================================== */}
-      {/* MODAL 2: TARIK TABUNGAN ERC-4626 sIDRX                              */}
-      {/* =================================================================== */}
       {showSavingsModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"

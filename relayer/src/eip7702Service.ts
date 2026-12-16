@@ -194,10 +194,7 @@ function getExpected7702Designator(implementation: Address): string {
   return `0xef0100${implementation.slice(2).toLowerCase()}`;
 }
 
-/**
- * Menemukan alamat `MerchantCreditLine` aktif baik dari `.env` maupun dari fungsi `activeCreditLine()`
- * pada kontrak `MerchantAccount7702` Stage 5.
- */
+/** Resolves the active `MerchantCreditLine` address from env or `MerchantAccount7702.activeCreditLine()`. */
 export async function resolveCreditLineAddress(): Promise<{
   creditLineAddress: Address | null;
   supportsStage5: boolean;
@@ -218,10 +215,7 @@ export async function resolveCreditLineAddress(): Promise<{
   }
 }
 
-/**
- * STAGE 7: Menemukan alamat `KoraSwapRouter`, `MockUSDC`, dan kurs konversi live
- * baik dari `.env` maupun dari fungsi `activeSwapRouter()` pada `MerchantAccount7702`.
- */
+/** Resolves `KoraSwapRouter`, `MockUSDC`, and the active exchange rate from env or `activeSwapRouter()`. */
 export async function resolveStage7Addresses(): Promise<{
   supportsStage7: boolean;
   swapRouterAddress: Address | null;
@@ -269,7 +263,7 @@ export async function resolveStage7Addresses(): Promise<{
         exchangeRateIDR = formatUnits(rateWei, 18);
       }
     } catch {
-      // Gunakan fallback apabila RPC sementara sibuk
+      // Fallback to default rate on transient RPC failure
     }
   }
 
@@ -287,10 +281,7 @@ export function getRecentSimulations(merchantAddress?: Address): QrisSimulationR
   return simulationHistory.filter((item) => item.merchantAddress.toLowerCase() === target).slice(0, 50);
 }
 
-/**
- * Menjalankan alur end-to-end QRIS -> MockIDRX -> EIP-7702 Settlement (termasuk 15% Auto-Repay & OpEx Auto-Sweep).
- * Kompatibel mundur dengan implementasi kontrak Stage 4 maupun Stage 5.
- */
+/** Simulates an incoming QRIS `IDRX` payment and executes atomic EIP-7702 split settlement. */
 export async function simulateQrisPaymentAndAutoSplit(params: {
   merchantAddress: Address;
   amountIDR: number | string;
@@ -312,7 +303,6 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
     const qrisRefString = `KORA-QRIS-${Date.now()}-${merchantAddress.slice(2, 8).toUpperCase()}`;
     const qrisReferenceId = keccak256(toHex(qrisRefString));
 
-    // 1. Cek Delegasi EIP-7702 & Otorisasi Session Key terlebih dahulu
     const currentCode = (await publicClient.getCode({ address: merchantAddress }))?.toLowerCase();
     const expectedCode = getExpected7702Designator(config.contracts.merchantAccount7702);
     const isDelegated = currentCode === expectedCode;
@@ -363,7 +353,6 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
       );
     }
 
-    // 2. Mint MockIDRX (ke Relayer jika mode push settleIncomingIDRX, atau langsung ke EOA Merchant)
     const mintTarget = useSelfServicePushSplit ? relayerAccount.address : merchantAddress;
     const mintTxHash = await relayerWalletClient.sendTransaction({
       to: config.contracts.mockIdrx,
@@ -379,7 +368,6 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
       throw new Error(`Transaksi mint MockIDRX gagal (tx: ${mintTxHash})`);
     }
 
-    // 3. Eksekusi EIP-7702 Settlement oleh Relayer
     let splitTxHash: Hex;
     let txType: 'eip7702' | 'eip1559';
 
@@ -499,7 +487,6 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
       throw new Error(`Transaksi settlement gagal on-chain (tx: ${splitTxHash})`);
     }
 
-    // 4. Dekode Event SplitSettlementExecuted (Stage 5) atau AutoSplitExecuted (Stage 1-4)
     let repaidWei = 0n;
     let taxWei = (amountWei * TAX_BPS) / BPS_DENOMINATOR;
     let baseSavingsWei = (amountWei * SAVINGS_BPS) / BPS_DENOMINATOR;
@@ -531,7 +518,7 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
           vaultSharesMinted = decoded.args.vaultSharesMinted;
         }
       } catch {
-        // Lewati log event dari kontrak lain
+        // Ignore logs from unrelated contracts
       }
     }
 
@@ -574,9 +561,7 @@ export async function simulateQrisPaymentAndAutoSplit(params: {
   });
 }
 
-/**
- * STAGE 5: Mengatur aturan `opexCapIDR` dan `autoSweepEnabled` secara gasless via tanda tangan EIP-712 pemilik EOA.
- */
+/** Gaslessly updates `opexCapIDR` and `autoSweepEnabled` via an EIP-712 merchant signature. */
 export async function configureMerchantSweepGasless(params: {
   merchantAddress: Address;
   opexCapIDR: number | string;
@@ -670,10 +655,7 @@ export async function configureMerchantSweepGasless(params: {
   });
 }
 
-/**
- * STAGE 5: Mencairkan fasilitas pinjaman modal kerja `MerchantCreditLine` secara gasless untuk merchant
- * yang memenuhi syarat skor kredit on-chain (`getCreditProfile`).
- */
+/** Gaslessly disburses `MerchantCreditLine` working capital directly to `merchantAddress`. */
 export async function drawMerchantWorkingCapitalGasless(params: {
   merchantAddress: Address;
   amountIDR: number | string;
@@ -767,9 +749,7 @@ export async function drawMerchantWorkingCapitalGasless(params: {
   });
 }
 
-/**
- * Menyimulasikan distribusi imbal hasil (yield) harian ke `IDRXSavingsVault` (ERC-4626).
- */
+/** Distributes `IDRX` yield into `IDRXSavingsVault` (ERC-4626). */
 export async function simulateVaultYieldDistribution(params: {
   yieldAmountIDR: number | string;
 }): Promise<YieldSimulationResult> {
@@ -896,9 +876,7 @@ export async function simulateVaultYieldDistribution(params: {
   });
 }
 
-/**
- * Mengirimkan dana operasional cair (porsi 20% di EOA merchant) tanpa gas bagi merchant via EIP-2612 Permit.
- */
+/** Gaslessly transfers liquid operational `IDRX` from `merchantAddress` using EIP-2612 `permit`. */
 export async function withdrawOperationalGasless(params: {
   merchantAddress: Address;
   toAddress: Address;
@@ -1064,13 +1042,7 @@ export async function withdrawOperationalGasless(params: {
   });
 }
 
-/**
- * STAGE 7: Self-Service Multi-Merchant 1-Click EIP-7702 Onboarding.
- * Mendukung:
- *   1. `signedAuthorization` dari dompet EIP-7702 / signer sisi klien.
- *   2. `mode: 'wallet-linked'` yang mengikat dompet terhubung (MetaMask / Coinbase Wallet) sebagai `owner` brankas.
- *   3. `mode: 'burner'` (1-klik Akun EOA Kasir Instan 0 ETH) untuk demo dan operasional kasir mandiri.
- */
+/** Executes self-service gasless EIP-7702 Type `0x04` onboarding (client-signed, wallet-linked, or instant burner EOA). */
 export async function onboardMerchantGasless(params: {
   mode?: 'signed' | 'burner' | 'wallet-linked';
   label?: string;
@@ -1084,7 +1056,6 @@ export async function onboardMerchantGasless(params: {
     const expectedCode = getExpected7702Designator(config.contracts.merchantAccount7702);
     const { supportsStage7 } = await resolveStage7Addresses();
 
-    // 1. Jalur Otorisasi EIP-7702 Eksternal yang Sudah Ditandatangani Klien
     if (params.signedAuthorization) {
       const rawAuth = params.signedAuthorization;
       const targetImpl = rawAuth.address ?? rawAuth.contractAddress ?? config.contracts.merchantAccount7702;
@@ -1184,7 +1155,6 @@ export async function onboardMerchantGasless(params: {
       };
     }
 
-    // 2. Cek apabila dompet yang dihubungkan pengguna sudah terdelegasi EIP-7702 sebelumnya
     if (params.mode === 'wallet-linked' && params.ownerAddress) {
       const existingWalletCode = (
         await publicClient.getCode({ address: params.ownerAddress })
@@ -1206,15 +1176,12 @@ export async function onboardMerchantGasless(params: {
       }
     }
 
-    // 3. Buat Akun EOA Kasir Baru (0 ETH) & Siarkan Delegasi Type 0x04 di Base Sepolia
     const newPrivateKey = generatePrivateKey();
     const newMerchantAccount = privateKeyToAccount(newPrivateKey);
     managedMerchantAccounts.set(newMerchantAccount.address.toLowerCase(), newMerchantAccount);
 
     const effectiveMode: 'burner' | 'wallet-linked' =
       params.mode === 'wallet-linked' && params.ownerAddress ? 'wallet-linked' : 'burner';
-    // Pada mode wallet-linked di jaringan Stage 7, kita menjaga managedSigner tetap dapat mengoperasikan
-    // demo gasless atau menetapkan owner ke dompet pengguna jika diminta.
     const effectiveOwner =
       effectiveMode === 'wallet-linked' && params.ownerAddress
         ? params.ownerAddress
@@ -1290,9 +1257,7 @@ export async function onboardMerchantGasless(params: {
   });
 }
 
-/**
- * STAGE 7: Atomic Cross-Currency QRIS Settlement (`USDC -> KoraSwapRouter -> IDRX -> 3-Vault Split`).
- */
+/** Executes atomic cross-currency `USDC -> KoraSwapRouter -> IDRX -> 3-Vault Split` settlement. */
 export async function settleCrossCurrencyUsdcAndSplit(params: {
   merchantAddress: Address;
   amountUSDC: number | string;
@@ -1315,7 +1280,6 @@ export async function settleCrossCurrencyUsdcAndSplit(params: {
       );
     }
 
-    // 1. Pastikan EOA Merchant telah terdelegasi EIP-7702 ke MerchantAccount7702
     const expectedCode = getExpected7702Designator(config.contracts.merchantAccount7702);
     const currentCode = (await publicClient.getCode({ address: merchantAddress }))?.toLowerCase();
     let isDelegated = currentCode === expectedCode;
@@ -1349,7 +1313,6 @@ export async function settleCrossCurrencyUsdcAndSplit(params: {
       );
     }
 
-    // 2. Ambil kurs live, quote IDRX, dan ketersediaan cadangan likuiditas router
     const [rateWei, quotedIdrxWei, routerReserveWei] = await Promise.all([
       publicClient.readContract({
         address: swapRouterAddress,
@@ -1373,13 +1336,12 @@ export async function settleCrossCurrencyUsdcAndSplit(params: {
       throw new Error('Hasil konversi IDRX terlalu kecil untuk pembagian 3 brankas.');
     }
 
-    // Default slippage guard 0,50% (50 bps) apabila klien tidak mengirim minIdrxOut eksplisit
+    // Default 0.50% (50 bps) oracle slippage floor when minIdrxOut is omitted
     const minIdrxOutWei =
       params.minIdrxOut !== undefined
         ? parseUnits(String(params.minIdrxOut).trim(), 18)
         : (quotedIdrxWei * 9_950n) / 10_000n;
 
-    // Auto-seed cadangan IDRX router di testnet apabila mulai menipis
     if (routerReserveWei < quotedIdrxWei) {
       const topUpAmount =
         quotedIdrxWei * 10n > parseUnits('50000000', 18)
@@ -1417,7 +1379,6 @@ export async function settleCrossCurrencyUsdcAndSplit(params: {
       await publicClient.waitForTransactionReceipt({ hash: supplyHash });
     }
 
-    // 3. Simulasi pembayaran turis: Faucet MockUSDC + Allowance satu kali ke KoraSwapRouter
     const mintTxHash = await relayerWalletClient.sendTransaction({
       to: mockUsdcAddress,
       data: encodeFunctionData({
@@ -1453,7 +1414,6 @@ export async function settleCrossCurrencyUsdcAndSplit(params: {
       }
     }
 
-    // 4. Eksekusi Atomic Swap USDC -> IDRX + Split Settlement 3 Brankas dalam 1 Transaksi Tunggal
     const qrisRefString = `KORA-FX-${Date.now()}-${merchantAddress.slice(2, 8).toUpperCase()}`;
     const qrisReferenceId = keccak256(toHex(qrisRefString));
 
@@ -1471,7 +1431,6 @@ export async function settleCrossCurrencyUsdcAndSplit(params: {
       throw new Error(`Transaksi atomic swap & settlement USDC gagal on-chain (tx: ${splitTxHash})`);
     }
 
-    // 5. Dekode Event SplitSettlementExecuted & CrossCurrencyQRISSettled
     let actualIdrxOutWei = quotedIdrxWei;
     let effectiveRateWei = rateWei;
     let repaidWei = 0n;
@@ -1499,7 +1458,7 @@ export async function settleCrossCurrencyUsdcAndSplit(params: {
             vaultSharesMinted = decoded.args.vaultSharesMinted;
           }
         } catch {
-          // Lewati log lain
+          // Ignore unrelated logs
         }
       } else if (logAddr === swapRouterAddress.toLowerCase()) {
         try {
@@ -1513,7 +1472,7 @@ export async function settleCrossCurrencyUsdcAndSplit(params: {
             effectiveRateWei = decodedRouter.args.exchangeRateUsed;
           }
         } catch {
-          // Lewati log lain
+          // Ignore unrelated logs
         }
       }
     }

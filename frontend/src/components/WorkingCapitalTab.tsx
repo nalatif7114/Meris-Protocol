@@ -310,7 +310,6 @@ export function WorkingCapitalTab({
 
   return (
     <div className="space-y-10">
-      {/* Status Banner */}
       {banner && (
         <div role="status" className="kora-panel flex items-start justify-between gap-4 p-5">
           <div className="flex items-start gap-3">
@@ -346,7 +345,6 @@ export function WorkingCapitalTab({
         </div>
       )}
 
-      {/* Open Top Header (Directly on Ground · Zero Redundant Box) */}
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--line)] pb-6">
         <div>
           <h1 className="t-h3">Otomasi sapuan kas dan fasilitas modal kerja</h1>
@@ -373,11 +371,7 @@ export function WorkingCapitalTab({
         </div>
       </div>
 
-      {/* 12-Column Split: Each Side Is Strictly 1 Surface Panel (Zero Nested Sub-Cards!) */}
       <div className="kora-grid items-start gap-y-8">
-        {/* =============================================================== */}
-        {/* LEFT 5 COLUMNS: PROGRAMMABLE OPEX CAP & AUTO-SWEEP              */}
-        {/* =============================================================== */}
         <section
           aria-labelledby="sweep-panel-h"
           className="kora-panel flex flex-col justify-between p-6 sm:p-8 lg:col-span-5"
@@ -418,7 +412,6 @@ export function WorkingCapitalTab({
               berikutnya langsung disetor ke brankas berbunga sIDRX.
             </p>
 
-            {/* OpEx Cap Input */}
             <div className="mt-6">
               <div className="mb-2 flex items-center justify-between">
                 <label htmlFor="opex-cap-input" className="kora-field-label !mb-0">
@@ -470,7 +463,6 @@ export function WorkingCapitalTab({
               </div>
             </div>
 
-            {/* Utilization & Ruled Stats (Directly inside panel, zero sub-box) */}
             <div className="mt-7 border-t border-[var(--line)] pt-5">
               <div className="flex items-center justify-between text-[14px]">
                 <span className="text-[var(--muted)]">Pengisian plafon kas saat ini</span>
@@ -521,9 +513,6 @@ export function WorkingCapitalTab({
           </button>
         </section>
 
-        {/* =============================================================== */}
-        {/* RIGHT 7 COLUMNS: ON-CHAIN CREDIT SCORE & WORKING CAPITAL LINE   */}
-        {/* =============================================================== */}
         <section
           aria-labelledby="credit-panel-h"
           className="kora-panel p-6 sm:p-8 lg:col-span-7"
@@ -545,7 +534,6 @@ export function WorkingCapitalTab({
             </span>
           </div>
 
-          {/* Score + 3 Cash-Flow Pillars (Divided cleanly by hairlines, zero nested boxes) */}
           <div className="mt-6 grid grid-cols-1 gap-8 border-b border-[var(--line)] pb-6 sm:grid-cols-12 sm:gap-0 sm:divide-x sm:divide-[var(--line)]">
             <div className="flex flex-col justify-between sm:col-span-5 sm:pr-6">
               <div>
@@ -601,7 +589,6 @@ export function WorkingCapitalTab({
             </dl>
           </div>
 
-          {/* 3-Column Facility Summary (Divided by 1px vertical rules, zero mini-cards) */}
           <div className="grid grid-cols-1 gap-4 border-b border-[var(--line)] py-6 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-[var(--line)]">
             <div className="sm:pr-5">
               <p className="t-label">Plafon maksimal (30%)</p>
@@ -623,7 +610,6 @@ export function WorkingCapitalTab({
             </div>
           </div>
 
-          {/* Draw Working Capital Form */}
           <div className="border-b border-[var(--line)] py-6">
             <div className="mb-2 flex items-center justify-between">
               <label htmlFor="credit-draw-input" className="kora-field-label !mb-0">
@@ -692,7 +678,6 @@ export function WorkingCapitalTab({
             </div>
           </div>
 
-          {/* 15% Auto-Repayment Progress Row */}
           <div className="pt-6">
             <div className="flex items-center justify-between text-[14px]">
               <span className="font-medium text-[var(--ink)]">

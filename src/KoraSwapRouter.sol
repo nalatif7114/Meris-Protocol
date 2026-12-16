@@ -11,98 +11,44 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {MerchantAccount7702} from "./MerchantAccount7702.sol";
 import {IPriceFeedOracle} from "./interfaces/IPriceFeedOracle.sol";
 
-/**
- * @title KoraSwapRouter
- * @author Meris Protocol (Kora-PayFi) Engineering
- * @notice Router likuiditas lintas mata uang deterministik (`USDC` 6 desimal -> `IDRX` 18 desimal)
- *         untuk pembayaran QRIS turis/internasional dengan penyelesaian atomik ke brankas EIP-7702 merchant.
- * @dev Fitur Keamanan & Arsitektur Stage 7:
- *      1. Atomic Swap + Split Settlement: Dalam 1 transaksi tunggal menarik `USDC` dari pelanggan,
- *         mengonversi ke `IDRX` berdasarkan kurs on-chain (default `1 USDC = 16.000 IDRX`), mengirim
- *         `IDRX` ke EOA merchant, dan langsung memanggil `MerchantAccount7702.executeSplitSettlement`
- *         (mencakup potongan cicilan 15% jika ada utang aktif + split 20% OpEx / 79,5% sIDRX / 0,5% Pajak).
- *      2. Slippage Guard (`minIdrxOut`): Melindungi pembayar dan merchant dari perubahan kurs mendadak.
- *      3. EIP-1153 Transient Reentrancy Guard: Menggunakan `ReentrancyGuardTransient` (`TSTORE`/`TLOAD`).
- *      4. EIP-7702 Bytecode Verification: Memastikan `merchant` benar-benar memiliki kode delegasi
- *         `0xef0100 || MERCHANT_ACCOUNT_IMPL` sebelum dana `IDRX` dikirimkan.
- */
+/// @notice Cross-currency settlement router converting 6-decimal `USDC` into 18-decimal `IDRX` and triggering
+///         atomic EIP-7702 3-vault split settlement on `MerchantAccount7702`.
+/// @dev Security invariants:
+///      1. Decimal scaling (`6 -> 18`): `idrxOut = mulDiv(usdcAmountIn, validatedRate18, 1e6)`.
+///      2. EIP-7702 verification: requires `merchant.code == 0xef0100 || MERCHANT_ACCOUNT_IMPL` (23 bytes).
+///      3. Oracle resilience: enforces `price > 0` and `block.timestamp - updatedAt <= MAX_ORACLE_STALENESS`.
+///      4. FX circuit breaker (`> 500 bps` deviation): falls back without reverting by routing incoming `USDC`
+///         directly to `merchant` OpEx custody.
+///      5. Two-layer slippage guard: enforces a `99.50%` (`50 bps`) oracle floor against `minIdrxOut = 0` MEV.
 contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
-    // =============================================================
-    //                           CONSTANTS
-    // =============================================================
-
     bytes32 public constant RATE_GOVERNOR_ROLE = keccak256("RATE_GOVERNOR_ROLE");
-
-    /// @notice Satu unit utuh `USDC` (6 angka desimal = `1_000_000`).
     uint256 public constant USDC_UNIT = 1e6;
-
-    /// @notice Kurs referensi awal: `1 USDC = 16.000 IDRX` (dalam 18 desimal IDRX).
     uint256 public constant DEFAULT_EXCHANGE_RATE = 16_000e18;
-
-    /// @notice Batas maksimum usia pembaruan harga oracle sebelum kurs ditolak sebagai basi (`1 hours` = 3.600 detik).
     uint256 public constant MAX_ORACLE_STALENESS = 1 hours;
-
-    /// @notice Penyebut basis poin (`100,00% = 10.000 bps`).
     uint256 public constant BPS_DENOMINATOR = 10_000;
-
-    /// @notice Toleransi deviasi kurs maksimum (`5,00% = 500 bps`) terhadap `anchorExchangeRate` sebelum circuit breaker aktif.
     uint256 public constant MAX_FX_DEVIATION_BPS = 500;
-
-    /// @notice Toleransi slippage maksimum (`0,50% = 50 bps`) dari kuotasi kurs oracle tervalidasi (lantai keamanan `99,50%`).
     uint256 public constant DEFAULT_MAX_SLIPPAGE_BPS = 50;
 
-    // =============================================================
-    //                           IMMUTABLES
-    // =============================================================
-
-    /// @notice Kontrak token pembayaran masuk `MockUSDC` (6 desimal).
     IERC20 public immutable USDC;
-
-    /// @notice Kontrak token penyelesaian domestik `MockIDRX` (18 desimal).
     IERC20 public immutable IDRX;
-
-    /// @notice Alamat singleton implementasi `MerchantAccount7702` yang terverifikasi.
     address public immutable MERCHANT_ACCOUNT_IMPL;
 
-    // =============================================================
-    //                            STORAGE
-    // =============================================================
-
-    /// @notice Kurs konversi aktif dalam wei IDRX (18 desimal) per `1.000.000` unit (1 utuh) USDC.
+    /// @notice Active on-chain fallback rate in 18-decimal `IDRX` wei per `1e6` (`1.0`) `USDC`.
     uint256 public exchangeRateIdrxPerUsdc;
-
-    /// @notice Timestamp pembaruan terakhir kurs internal on-chain (`exchangeRateIdrxPerUsdc`).
     uint256 public exchangeRateUpdatedAt;
-
-    /// @notice Kontrak oracle harga eksternal opsional kompatibel Chainlink (`address(0)` = gunakan kurs internal).
     IPriceFeedOracle public priceOracle;
 
-    /// @notice Kurs jangkar terakhir yang tervalidasi dalam batas volatilitas normal (18 desimal IDRX per 1 USDC).
     uint256 public anchorExchangeRate;
-
-    /// @notice Status apakah FX circuit breaker sedang aktif akibat lonjakan/kejatuhan kurs > `MAX_FX_DEVIATION_BPS`.
     bool public circuitBreakerTripped;
-
-    /// @notice Akumulasi historis `USDC` (6 desimal) yang dialihkan langsung ke kustodi OpEx merchant saat fallback aktif.
     uint256 public totalUsdcHeldInOpexFallback;
 
-    /// @notice Akumulasi historis volume `USDC` (6 desimal) yang ditukar melalui router.
     uint256 public totalUsdcSwapped;
-
-    /// @notice Akumulasi historis volume `IDRX` (18 desimal) yang diselesaikan ke merchant.
     uint256 public totalIdrxSettled;
-
-    /// @notice Jumlah total transaksi penyelesaian lintas mata uang yang berhasil.
     uint256 public crossCurrencySettlementCount;
 
-    // =============================================================
-    //                            EVENTS
-    // =============================================================
-
     event ExchangeRateUpdated(uint256 previousRateIdrxPerUsdc, uint256 newRateIdrxPerUsdc, address indexed governor);
-
     event PriceOracleUpdated(address indexed previousOracle, address indexed newOracle, address indexed governor);
 
     event FxCircuitBreakerTriggered(
@@ -114,9 +60,7 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
     );
 
     event FxCircuitBreakerReset(uint256 previousAnchorRate, uint256 newAnchorRate, address indexed operator);
-
     event IdrxLiquiditySupplied(address indexed provider, uint256 amountIdrx, uint256 availableIdrxReserve);
-
     event ReserveWithdrawn(address indexed token, address indexed recipient, uint256 amount);
 
     event CrossCurrencyQRISSettled(
@@ -132,10 +76,6 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
         uint256 operationalAmount
     );
 
-    // =============================================================
-    //                            ERRORS
-    // =============================================================
-
     error ZeroAddress();
     error ZeroAmount();
     error InvalidExchangeRate();
@@ -147,17 +87,11 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
     error SlippageExceeded(uint256 actualIdrxOut, uint256 minIdrxOut);
     error InsufficientIdrxLiquidity(uint256 availableIdrx, uint256 requiredIdrx);
 
-    // =============================================================
-    //                          CONSTRUCTOR
-    // =============================================================
-
-    /**
-     * @param usdc_ Alamat kontrak `MockUSDC` (6 desimal).
-     * @param idrx_ Alamat kontrak `MockIDRX` (18 desimal).
-     * @param merchantAccountImpl_ Alamat singleton `MerchantAccount7702`.
-     * @param admin_ Alamat pengelola `DEFAULT_ADMIN_ROLE` dan `RATE_GOVERNOR_ROLE`.
-     * @param initialRateIdrxPerUsdc_ Kurs awal dalam wei IDRX per 1 USDC (gunakan `0` untuk default `16_000e18`).
-     */
+    /// @param usdc_ 6-decimal `MockUSDC` token address.
+    /// @param idrx_ 18-decimal `MockIDRX` token address.
+    /// @param merchantAccountImpl_ Verified `MerchantAccount7702` singleton implementation.
+    /// @param admin_ Address granted `DEFAULT_ADMIN_ROLE` and `RATE_GOVERNOR_ROLE`.
+    /// @param initialRateIdrxPerUsdc_ Initial 18-decimal `IDRX` rate per `1 USDC` (`0` uses `DEFAULT_EXCHANGE_RATE`).
     constructor(
         address usdc_,
         address idrx_,
@@ -185,20 +119,14 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
         emit ExchangeRateUpdated(0, rate, admin_);
     }
 
-    // =============================================================
-    //        CORE ATOMIC USDC -> IDRX -> EIP-7702 SETTLEMENT
-    // =============================================================
-
-    /**
-     * @notice Menerima pembayaran `USDC` dari `msg.sender`, menukarnya menjadi `IDRX` secara atomik,
-     *         dan langsung mengeksekusi `MerchantAccount7702.executeSplitSettlement` pada EOA `merchant`.
-     * @param merchant Alamat EOA merchant UMKM yang telah terdelegasi EIP-7702.
-     * @param usdcAmountIn Nominal pembayaran masuk dalam `USDC` (6 desimal, mis. `10e6` = 10 USDC).
-     * @param minIdrxOut Batas minimum `IDRX` (18 desimal) yang wajib diterima setelah konversi kurs.
-     * @param qrisReferenceId Hash referensi unik invoice QRIS lintas negara.
-     * @return idrxOut Jumlah `IDRX` (18 desimal) hasil konversi yang masuk ke settlement merchant.
-     * @return outcome Rincian alokasi 3 brankas (+ cicilan otomatis & auto-sweep jika aktif).
-     */
+    /// @notice Pulls `usdcAmountIn` from `msg.sender`, converts to `IDRX` (or routes `USDC` to merchant OpEx if the
+    ///         FX circuit breaker is active), and settles atomically into `merchant`'s EIP-7702 vaults.
+    /// @param merchant EIP-7702 delegated merchant EOA.
+    /// @param usdcAmountIn Incoming `USDC` amount (6 decimals).
+    /// @param minIdrxOut Minimum acceptable `IDRX` output (18 decimals; must meet the 99.50% oracle floor).
+    /// @param qrisReferenceId Unique QRIS invoice reference hash.
+    /// @return idrxOut Converted `IDRX` settled (`0` when routed via Graceful OpEx Fallback).
+    /// @return outcome Vault split breakdown (`0` fields when routed via Graceful OpEx Fallback).
     function swapUsdcAndSettle(
         address merchant,
         uint256 usdcAmountIn,
@@ -208,10 +136,7 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
         return _swapAndSettleFrom(msg.sender, merchant, usdcAmountIn, minIdrxOut, qrisReferenceId);
     }
 
-    /**
-     * @notice Varian tanpa gas (*gasless*) bagi dompet pelanggan/turis menggunakan tanda tangan EIP-2612 `permit`
-     *         pada `MockUSDC`, disiarkan oleh Relayer dalam 1 transaksi atomik.
-     */
+    /// @notice Gasless EIP-2612 `permit` variant of `swapUsdcAndSettle` broadcast by a relayer on behalf of `payer`.
     function swapUsdcWithPermitAndSettle(
         address payer,
         address merchant,
@@ -225,66 +150,47 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
     ) external whenNotPaused nonReentrant returns (uint256 idrxOut, MerchantAccount7702.SplitOutcome memory outcome) {
         if (payer == address(0)) revert ZeroAddress();
 
-        // Pola permit tahan front-running (apabila permit telah disubmit di mempool, lanjutkan dengan allowance yang ada)
+        // Front-run resilient permit: proceed using existing allowance if the permit was already pre-submitted.
         try IERC20Permit(address(USDC)).permit(payer, address(this), usdcAmountIn, deadline, v, r, s) {} catch {}
 
         return _swapAndSettleFrom(payer, merchant, usdcAmountIn, minIdrxOut, qrisReferenceId);
     }
 
-    // =============================================================
-    //               QUOTE, LIQUIDITY & RATE GOVERNANCE
-    // =============================================================
-
-    /**
-     * @notice Mengembalikan kurs konversi `USDC -> IDRX` (18 desimal) yang telah lolos uji validitas dan kesegaran oracle.
-     */
+    /// @notice Returns the validated 18-decimal `IDRX` exchange rate per `1 USDC`.
     function getValidatedRate() external view returns (uint256 validatedRateIdrxPerUsdc) {
         return _getValidatedRate();
     }
 
-    /**
-     * @notice Menghitung nominal `IDRX` (18 desimal) untuk input `usdcAmountIn` (6 desimal) pada kurs tervalidasi.
-     */
+    /// @notice Quotes 18-decimal `IDRX` output for `usdcAmountIn` (6 decimals) at the validated oracle rate.
     function quoteUsdcToIdrx(uint256 usdcAmountIn) public view returns (uint256 idrxOut) {
         uint256 rate = _getValidatedRate();
         return Math.mulDiv(usdcAmountIn, rate, USDC_UNIT);
     }
 
-    /**
-     * @notice Menghitung lantai keamanan minimum `minIdrxOut` (`99,50%` dari kuotasi oracle tervalidasi) untuk `usdcAmountIn`.
-     */
+    /// @notice Returns the `99.50%` (`DEFAULT_MAX_SLIPPAGE_BPS`) minimum allowed `minIdrxOut` for `usdcAmountIn`.
     function computeOracleMinOut(uint256 usdcAmountIn) external view returns (uint256 minRequiredIdrxOut) {
         return _computeOracleMinOut(usdcAmountIn, _getValidatedRate());
     }
 
-    /**
-     * @notice Menghitung tagihan `USDC` (6 desimal, dibulatkan ke atas) untuk mencapai target tagihan `targetIdrxOut` (18 desimal).
-     */
+    /// @notice Quotes the exact 6-decimal `USDC` input (rounded up) required to produce `targetIdrxOut` (18 decimals).
     function quoteIdrxToUsdcExactOut(uint256 targetIdrxOut) public view returns (uint256 usdcAmountRequired) {
         uint256 rate = _getValidatedRate();
         return Math.mulDiv(targetIdrxOut, USDC_UNIT, rate, Math.Rounding.Ceil);
     }
 
-    /**
-     * @notice Mengembalikan saldo cadangan likuiditas `IDRX` yang siap digunakan di router.
-     */
+    /// @notice Returns the `IDRX` liquidity reserve currently available in the router.
     function availableIdrxReserve() public view returns (uint256) {
         return IDRX.balanceOf(address(this));
     }
 
-    /**
-     * @notice Menyuntikkan cadangan likuiditas `MockIDRX` ke dalam router untuk penyelesaian lintas mata uang.
-     */
+    /// @notice Supplies `amountIdrx` of `IDRX` liquidity into the router reserve.
     function supplyIdrxLiquidity(uint256 amountIdrx) external nonReentrant {
         if (amountIdrx == 0) revert ZeroAmount();
         IDRX.safeTransferFrom(msg.sender, address(this), amountIdrx);
         emit IdrxLiquiditySupplied(msg.sender, amountIdrx, IDRX.balanceOf(address(this)));
     }
 
-    /**
-     * @notice Memperbarui kurs konversi deterministik `USDC -> IDRX` oleh pemegang `RATE_GOVERNOR_ROLE`.
-     * @param newRateIdrxPerUsdc Nilai `IDRX` (18 desimal) untuk setiap `1 USDC` (`1e6` unit).
-     */
+    /// @notice Updates the internal fallback `USDC -> IDRX` rate (18 decimals per `1e6` `USDC`).
     function setExchangeRate(uint256 newRateIdrxPerUsdc) external onlyRole(RATE_GOVERNOR_ROLE) {
         if (newRateIdrxPerUsdc == 0 || newRateIdrxPerUsdc > uint256(type(int256).max)) revert InvalidOraclePrice();
         uint256 previous = exchangeRateIdrxPerUsdc;
@@ -293,22 +199,14 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
         emit ExchangeRateUpdated(previous, newRateIdrxPerUsdc, msg.sender);
     }
 
-    /**
-     * @notice Mengatur atau mencabut kontrak oracle harga eksternal kompatibel Chainlink oleh `RATE_GOVERNOR_ROLE`.
-     * @param newPriceOracle Alamat kontrak `IPriceFeedOracle` (`address(0)` untuk menggunakan kurs internal).
-     */
+    /// @notice Sets or clears the external Chainlink-compatible oracle feed (`address(0)` falls back to internal rate).
     function setPriceOracle(address newPriceOracle) external onlyRole(RATE_GOVERNOR_ROLE) {
         address previous = address(priceOracle);
         priceOracle = IPriceFeedOracle(newPriceOracle);
         emit PriceOracleUpdated(previous, newPriceOracle, msg.sender);
     }
 
-    /**
-     * @notice Memulihkan FX circuit breaker ke mode konversi normal dengan menetapkan `anchorExchangeRate` baru
-     *         setelah volatilitas kurs mereda.
-     * @dev Dapat dipanggil oleh pemegang `RATE_GOVERNOR_ROLE` (operator) maupun `DEFAULT_ADMIN_ROLE` (owner).
-     * @param newAnchorRate Kurs jangkar baru dalam 18 desimal IDRX per 1 USDC (`> 0`).
-     */
+    /// @notice Resets the FX circuit breaker with a new validated `newAnchorRate` once market volatility subsides.
     function resetCircuitBreaker(uint256 newAnchorRate) external {
         if (!hasRole(RATE_GOVERNOR_ROLE, msg.sender) && !hasRole(DEFAULT_ADMIN_ROLE, msg.sender)) {
             revert AccessControlUnauthorizedAccount(msg.sender, RATE_GOVERNOR_ROLE);
@@ -322,9 +220,7 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
         emit FxCircuitBreakerReset(previousAnchor, newAnchorRate, msg.sender);
     }
 
-    /**
-     * @notice Menarik cadangan token (`USDC` hasil penukaran atau kelebihan `IDRX`) oleh admin protokol.
-     */
+    /// @notice Withdraws `amount` of reserve `token` (`USDC` or excess `IDRX`) to `to`.
     function withdrawReserve(address token, address to, uint256 amount)
         external
         onlyRole(DEFAULT_ADMIN_ROLE)
@@ -344,10 +240,6 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
         _unpause();
     }
 
-    // =============================================================
-    //                       INTERNAL EXECUTION
-    // =============================================================
-
     function _swapAndSettleFrom(
         address payer,
         address merchant,
@@ -358,7 +250,7 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
         if (merchant == address(0)) revert ZeroAddress();
         if (usdcAmountIn == 0) revert ZeroAmount();
 
-        // Verifikasi bahwa EOA merchant memiliki kode delegasi EIP-7702 aktif ke singleton MerchantAccount7702
+        // Require active EIP-7702 delegation designator `0xef0100 || MERCHANT_ACCOUNT_IMPL` (23 bytes).
         bytes memory expectedCode = abi.encodePacked(hex"ef0100", MERCHANT_ACCOUNT_IMPL);
         if (merchant.code.length != 23 || keccak256(merchant.code) != keccak256(expectedCode)) {
             revert MerchantNotDelegatedTo7702(merchant, MERCHANT_ACCOUNT_IMPL);
@@ -368,7 +260,7 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
         uint256 currentAnchor = anchorExchangeRate;
         uint256 deviationBps = _calculateDeviationBps(currentAnchor, rate);
 
-        // Graceful OpEx Fallback: jangan tolak pembayaran pelanggan saat volatilitas ekstrem (> 5%) atau breaker aktif
+        // Graceful OpEx Fallback: preserve incoming customer payment directly in merchant USDC custody on >5% FX swing.
         if (circuitBreakerTripped || deviationBps > MAX_FX_DEVIATION_BPS) {
             if (!circuitBreakerTripped) {
                 circuitBreakerTripped = true;
@@ -381,14 +273,12 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
             return (0, outcome);
         }
 
-        // Dynamic Slippage Guard (2 Lapis):
-        // 1. Cegah relayer/pemanggil menyetel minIdrxOut di bawah lantai oracle 99,50% (mis. minIdrxOut = 0)
+        // Two-layer dynamic slippage guard: enforce 99.50% oracle floor and caller's effectiveMinOut.
         uint256 oracleMinOut = _computeOracleMinOut(usdcAmountIn, rate);
         if (minIdrxOut < oracleMinOut) {
             revert SlippageFloorViolated(oracleMinOut, minIdrxOut);
         }
 
-        // 2. Pastikan output konversi aktual memenuhi effectiveMinOut = max(minIdrxOut, oracleMinOut)
         uint256 effectiveMinOut = minIdrxOut > oracleMinOut ? minIdrxOut : oracleMinOut;
         idrxOut = Math.mulDiv(usdcAmountIn, rate, USDC_UNIT);
 
@@ -404,7 +294,6 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
             revert InsufficientIdrxLiquidity(reserve, idrxOut);
         }
 
-        // Effects sebelum Interactions (CEI Pattern)
         anchorExchangeRate = rate;
         totalUsdcSwapped += usdcAmountIn;
         totalIdrxSettled += idrxOut;
@@ -412,13 +301,8 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
             crossCurrencySettlementCount += 1;
         }
 
-        // 1. Tarik pembayaran USDC dari pelanggan/pembayar ke router
         USDC.safeTransferFrom(payer, address(this), usdcAmountIn);
-
-        // 2. Kirim hasil konversi IDRX ke EOA merchant
         IDRX.safeTransfer(merchant, idrxOut);
-
-        // 3. Eksekusi pembagian atomik 3 brankas (+ 15% auto-repay jika merchant memiliki utang aktif)
         outcome = MerchantAccount7702(payable(merchant)).executeSplitSettlement(idrxOut);
 
         emit CrossCurrencyQRISSettled(
@@ -435,13 +319,7 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
         );
     }
 
-    /**
-     * @notice Mengambil dan memvalidasi kurs oracle `USDC -> IDRX` (dinormalisasi ke 18 desimal IDRX per 1 USDC).
-     * @dev Memeriksa:
-     *      1. Harga oracle wajib `> 0` (revert `InvalidOraclePrice()` jika `<= 0`).
-     *      2. Kesegaran data wajib memenuhi `block.timestamp - updatedAt <= MAX_ORACLE_STALENESS`
-     *         (revert `StaleOraclePrice(updatedAt, MAX_ORACLE_STALENESS)` jika kedaluwarsa).
-     */
+    /// @dev Validates `price > 0` and `block.timestamp - updatedAt <= MAX_ORACLE_STALENESS`, normalizing to 18 decimals.
     function _getValidatedRate() internal view returns (uint256 validatedRateIdrxPerUsdc) {
         int256 rawPrice;
         uint256 updatedAt;
@@ -492,9 +370,7 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
         }
     }
 
-    /**
-     * @notice Menghitung lantai minimum `IDRX` (`99,50%` dari output teoretis kurs oracle tervalidasi).
-     */
+    /// @dev Applies `99.50%` (`BPS_DENOMINATOR - DEFAULT_MAX_SLIPPAGE_BPS`) floor to `6 -> 18` decimal oracle output.
     function _computeOracleMinOut(uint256 usdcAmount, uint256 validatedRate)
         internal
         pure
@@ -504,9 +380,7 @@ contract KoraSwapRouter is AccessControl, Pausable, ReentrancyGuardTransient {
         return Math.mulDiv(theoreticalIdrxOut, BPS_DENOMINATOR - DEFAULT_MAX_SLIPPAGE_BPS, BPS_DENOMINATOR);
     }
 
-    /**
-     * @notice Menghitung besarnya deviasi kurs dalam basis poin (dibulatkan ke atas agar deviasi > 5,00% sekecil apa pun tertangkap).
-     */
+    /// @dev Rounds upward so any deviation strictly exceeding `MAX_FX_DEVIATION_BPS` (`500 bps`) trips the breaker.
     function _calculateDeviationBps(uint256 anchorRate, uint256 currentRate)
         internal
         pure

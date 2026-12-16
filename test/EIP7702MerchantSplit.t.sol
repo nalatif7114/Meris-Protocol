@@ -10,12 +10,7 @@ import {TaxEscrowVault} from "../src/TaxEscrowVault.sol";
 import {IDRXSavingsVault} from "../src/IDRXSavingsVault.sol";
 import {MerchantAccount7702} from "../src/MerchantAccount7702.sol";
 
-/**
- * @title EIP7702MerchantSplitTest
- * @notice Suite pengujian end-to-end, security access-control, dan fuzzing presisi untuk Meris Protocol.
- * @dev Memanfaatkan cheatcode EIP-7702 Foundry (`vm.signDelegation` dan `vm.attachDelegation`)
- *      pada target EVM `prague`.
- */
+/// @notice End-to-end EIP-7702 delegation, ERC-7201 storage isolation, vault mechanics, and split precision tests.
 contract EIP7702MerchantSplitTest is Test {
     MockIDRX internal idrx;
     TaxEscrowVault internal taxVault;
@@ -32,7 +27,7 @@ contract EIP7702MerchantSplitTest is Test {
     address internal merchant;
     uint256 internal merchantPk;
 
-    uint256 internal constant SAMPLE_QRIS_PAYMENT = 100_000e18; // Rp 100.000 dalam 18 desimal
+    uint256 internal constant SAMPLE_QRIS_PAYMENT = 100_000e18;
 
     function setUp() public {
         vm.warp(1_765_000_000);
@@ -52,10 +47,6 @@ contract EIP7702MerchantSplitTest is Test {
         merchantImpl = new MerchantAccount7702(address(idrx), address(taxVault), address(savingsVault));
     }
 
-    // =============================================================
-    //        1. CORE FLOW: EIP-7702 DELEGATION & 3-POCKET SPLIT
-    // =============================================================
-
     function test_EIP7702MerchantReceive100k_AndRelayerExecutesAutoSplit() public {
         Vm.SignedDelegation memory signedDelegation = vm.signDelegation(address(merchantImpl), merchantPk);
         vm.attachDelegation(signedDelegation);
@@ -68,9 +59,9 @@ contract EIP7702MerchantSplitTest is Test {
         idrx.simulateQRISSettlement(merchant, SAMPLE_QRIS_PAYMENT, keccak256("QRIS-RRN-202612050001"));
         assertEq(idrx.balanceOf(merchant), SAMPLE_QRIS_PAYMENT);
 
-        uint256 expectedTax = 500e18; // 0,5% dari 100.000
-        uint256 expectedSavings = 79_500e18; // 79,5% dari 100.000
-        uint256 expectedOperational = 20_000e18; // 20,0% dari 100.000
+        uint256 expectedTax = 500e18;
+        uint256 expectedSavings = 79_500e18;
+        uint256 expectedOperational = 20_000e18;
 
         vm.expectEmit(true, false, false, true, address(taxVault));
         emit TaxEscrowVault.TaxAccrued(merchant, expectedTax, block.timestamp + 30 days);
@@ -120,10 +111,6 @@ contract EIP7702MerchantSplitTest is Test {
         assertEq(savingsVault.convertToAssets(savingsVault.balanceOf(zeroGasMerchant)), 79_500e18);
         assertEq(idrx.balanceOf(zeroGasMerchant), 20_000e18);
     }
-
-    // =============================================================
-    //      2. SECURITY & ACCESS CONTROL: RELAYER RESTRICTIONS
-    // =============================================================
 
     function test_RevertWhen_RelayerTriesToWithdrawOperational() public {
         _setupDelegatedMerchantWith100kSplit();
@@ -192,10 +179,6 @@ contract EIP7702MerchantSplitTest is Test {
         merchantImpl.initialize(attacker, 0);
     }
 
-    // =============================================================
-    //     3. ERC-7201 STORAGE ISOLATION & VAULT MECHANICS TESTS
-    // =============================================================
-
     function test_ERC7201NamespacedStorage_ZeroSlotCollision() public {
         bytes32 computedSlot =
             keccak256(abi.encode(uint256(keccak256("kora.payfi.storage.MerchantAccount7702")) - 1))
@@ -215,36 +198,29 @@ contract EIP7702MerchantSplitTest is Test {
     function test_TaxEscrow_MonthlyTimeLock_AndAntiLockReset() public {
         _setupDelegatedMerchantWith100kSplit();
 
-        // Ambil jadwal unlock asli siklus 0 langsung dari storage TaxEscrowVault
         (, uint64 initialStart, uint64 initialUnlock, bool settledBefore) = taxVault.taxCycles(merchant, 0);
         assertFalse(settledBefore);
 
         vm.prank(merchant);
         taxVault.setTaxSettlementWallet(taxOfficeWallet);
 
-        // Transaksi kedua di hari ke-15 tidak boleh menggeser unlockTimestamp
         vm.warp(uint256(initialStart) + 15 days);
         idrx.mint(merchant, SAMPLE_QRIS_PAYMENT);
         vm.prank(relayer);
         MerchantAccount7702(payable(merchant)).executeAutoSplit(SAMPLE_QRIS_PAYMENT);
 
-        (, , uint64 unlockAfterSecondTx, ) = taxVault.taxCycles(merchant, 0);
+        (,, uint64 unlockAfterSecondTx,) = taxVault.taxCycles(merchant, 0);
         assertEq(unlockAfterSecondTx, initialUnlock, "Second tx must not reset unlockTimestamp");
         assertEq(taxVault.merchantLockedBalance(merchant), 1_000e18);
 
-        // 1 detik sebelum jadwal buka kunci -> masih terkunci (harus revert)
         uint256 oneSecBefore = uint256(initialUnlock) - 1;
         vm.warp(oneSecBefore);
-        bytes memory expectedErr = abi.encodeWithSelector(
-            TaxEscrowVault.TaxStillLocked.selector,
-            uint256(initialUnlock),
-            oneSecBefore
-        );
+        bytes memory expectedErr =
+            abi.encodeWithSelector(TaxEscrowVault.TaxStillLocked.selector, uint256(initialUnlock), oneSecBefore);
         vm.expectRevert(expectedErr);
         vm.prank(merchant);
         taxVault.settleTax(merchant, 0);
 
-        // Tepat pada jadwal buka kunci -> terbuka dan dana cair ke taxOfficeWallet
         vm.warp(uint256(initialUnlock));
         vm.prank(merchant);
         uint256 settled = taxVault.settleTax(merchant, 0);
@@ -275,10 +251,6 @@ contract EIP7702MerchantSplitTest is Test {
         assertApproxEqAbs(redeemed, 80_295e18, 1);
         assertEq(idrx.balanceOf(merchant), liquidBefore + redeemed);
     }
-
-    // =============================================================
-    //             4. FUZZ TEST: AUTO-SPLIT PRECISION
-    // =============================================================
 
     function testFuzz_AutoSplitPrecision(uint256 rawAmount) public {
         uint256 amount = bound(rawAmount, merchantImpl.MIN_SPLIT_AMOUNT(), 1_000_000_000_000e18);
@@ -316,10 +288,6 @@ contract EIP7702MerchantSplitTest is Test {
             "Fuzz: strict conservation of value violated"
         );
     }
-
-    // =============================================================
-    //                       INTERNAL HELPERS
-    // =============================================================
 
     function _setupDelegatedMerchantWith100kSplit() private {
         Vm.SignedDelegation memory signedDelegation = vm.signDelegation(address(merchantImpl), merchantPk);

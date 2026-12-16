@@ -80,10 +80,7 @@ export function formatCountdown(unlockTimestampSec: bigint | number | undefined,
   };
 }
 
-/**
- * Membangun payload QRIS dinamis bergaya EMVCo untuk ditampilkan pada terminal kasir
- * (mendukung tagihan domestik IDRX maupun tagihan lintas mata uang USDC Tourist Pay).
- */
+/** Builds an EMVCo-style dynamic QRIS payload for domestic `IDRX` or cross-border `USDC` invoices. */
 export function buildDynamicQrisPayload(
   merchantAddress: string,
   amountIDR: number,
@@ -97,10 +94,10 @@ export function buildDynamicQrisPayload(
       ? Number(amountUSDC).toFixed(2)
       : '0.00'
     : String(Math.max(0, Math.floor(amountIDR)));
-  const isoCurrency = isUsdc ? '840' : '360'; // 840 = USD (USDC Cross-Border), 360 = IDR (IDRX)
+  const isoCurrency = isUsdc ? '840' : '360'; // ISO 4217: 840 = USD, 360 = IDR
 
   return [
-    '000201010212', // EMVCo Dynamic QRIS Header
+    '000201010212',
     '26580014ID.CO.KORAPAYFI.WWW',
     `0118${merchantAddress.slice(0, 18).toUpperCase()}`,
     `520458125303${isoCurrency}`,

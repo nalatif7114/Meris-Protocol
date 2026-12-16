@@ -2,9 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-/* =========================================================================
-   DESIGN-TASTE-FRONTEND SYSTEM TOKENS (Geist + Geist Mono · Fintech Sharp)
-   ========================================================================= */
 :root {
   /* Ground hierarchy (92%+ neutral interface, never pure #000) */
   --g-main: #0b0b0d;
@@ -179,10 +176,6 @@
   }
 }
 
-/* =========================================================================
-   LAYOUT, TYPOGRAPHY, CARDS & RULED LEDGERS (layout-v4.md, system.md, cards.md)
-   ========================================================================= */
-
 .kora-wrap {
   width: min(100% - 2 * var(--gut), 1280px);
   margin-inline: auto;
@@ -327,10 +320,6 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
-
-/* =========================================================================
-   ONE BUTTON PAIR & MOTION LAYER (system.md & motion.md)
-   ========================================================================= */
 
 .kora-btn {
   display: inline-flex;

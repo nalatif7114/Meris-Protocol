@@ -7,11 +7,7 @@ import {TaxEscrowVault} from "../src/TaxEscrowVault.sol";
 import {IDRXSavingsVault} from "../src/IDRXSavingsVault.sol";
 import {MerchantAccount7702} from "../src/MerchantAccount7702.sol";
 
-/**
- * @title DeployBaseSepolia
- * @author Kora-PayFi Engineering
- * @notice Skrip deployment terorkestrasi untuk seluruh kontrak inti Kora-PayFi di jaringan Base Sepolia (Chain ID: 84532).
- */
+/// @notice Deploys the core `MockIDRX`, `TaxEscrowVault`, `IDRXSavingsVault`, and `MerchantAccount7702` contracts on Base Sepolia.
 contract DeployBaseSepolia is Script {
     uint256 public constant BASE_SEPOLIA_CHAIN_ID = 84532;
 
@@ -45,23 +41,15 @@ contract DeployBaseSepolia is Script {
 
         vm.startBroadcast(deployerPrivateKey);
 
-        // 1. Deploy MockIDRX (18 decimals untuk presisi optimal ERC-4626)
         deployed.idrx = new MockIDRX();
-
-        // 2. Deploy TaxEscrowVault (PPh Final UMKM 0,5% dengan 30-day rolling time-lock)
         deployed.taxVault = new TaxEscrowVault(address(deployed.idrx));
-
-        // 3. Deploy IDRXSavingsVault (ERC-4626 Tokenized Vault untuk alokasi tabungan 79,5%)
         deployed.savingsVault = new IDRXSavingsVault(deployed.idrx, admin, strategist);
-
-        // 4. Deploy Singleton Implementation MerchantAccount7702 (EIP-7702 + ERC-7201 Namespaced Storage)
         deployed.merchantAccountImpl = new MerchantAccount7702(
             address(deployed.idrx), address(deployed.taxVault), address(deployed.savingsVault)
         );
 
         vm.stopBroadcast();
 
-        // Post-deployment integrity assertions
         require(deployed.idrx.decimals() == 18, "Deploy check: IDRX decimals != 18");
         require(address(deployed.taxVault.IDRX()) == address(deployed.idrx), "Deploy check: TaxVault asset mismatch");
         require(deployed.savingsVault.asset() == address(deployed.idrx), "Deploy check: SavingsVault asset mismatch");
