@@ -277,8 +277,10 @@ contract CrossCurrencySettlementTest is Test {
         usdcAmountIn = bound(usdcAmountIn, 1e6, 25_000e6); // $1 s.d. $25,000 USDC
         rateWholeIDR = bound(rateWholeIDR, 10_000, 25_000); // Rp 10.000 s.d. Rp 25.000 per USDC
 
-        vm.prank(admin);
+        vm.startPrank(admin);
         swapRouter.setExchangeRate(rateWholeIDR * 1e18);
+        swapRouter.resetCircuitBreaker(rateWholeIDR * 1e18);
+        vm.stopPrank();
 
         Vm.SignedDelegation memory authBali = vm.signDelegation(address(merchantImpl), merchantBaliPk);
         vm.attachDelegation(authBali);
