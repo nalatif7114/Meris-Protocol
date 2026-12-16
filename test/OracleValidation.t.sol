@@ -31,6 +31,7 @@ contract OracleValidationTest is Test {
     address internal admin;
     address internal strategist;
     address internal tourist;
+    uint256 internal touristPk;
     address internal merchant;
     uint256 internal merchantPk;
 
@@ -44,7 +45,7 @@ contract OracleValidationTest is Test {
 
         admin = makeAddr("koraAdmin");
         strategist = makeAddr("koraStrategist");
-        tourist = makeAddr("touristPayer");
+        (tourist, touristPk) = makeAddrAndKey("touristPayer");
         (merchant, merchantPk) = makeAddrAndKey("merchantUmkm");
 
         idrx = new MockIDRX();
@@ -305,5 +306,101 @@ contract OracleValidationTest is Test {
         assertEq(recoveredOut.operationalAmount, 25_000e18);
         assertEq(idrx.balanceOf(merchant), 25_000e18);
         assertEq(usdc.balanceOf(merchant), 15e6, "Prior fallback USDC balance in merchant OpEx remains intact");
+    }
+
+    // =============================================================
+    //  CICILAN 3: ORACLE-ANCHORED DYNAMIC SLIPPAGE GUARD (50 BPS)
+    // =============================================================
+
+    function test_DynamicSlippageGuard_SucceedsWithinOrAtExact50BpsFloor() public {
+        assertEq(swapRouter.DEFAULT_MAX_SLIPPAGE_BPS(), 50);
+
+        // Kuotasi teoretis 10 USDC @ Rp 16.000 = Rp 160.000; lantai 99,50% (50 bps) = Rp 159.200
+        uint256 expectedFloor = 159_200e18;
+        assertEq(swapRouter.computeOracleMinOut(10e6), expectedFloor);
+
+        usdc.faucet(tourist, 20e6);
+        vm.startPrank(tourist);
+        usdc.approve(address(swapRouter), 20e6);
+
+        // 1. Toleransi 25 bps (< 50 bps): minIdrxOut = Rp 159.600 -> berhasil
+        (uint256 idrxOut1, MerchantAccount7702.SplitOutcome memory out1) =
+            swapRouter.swapUsdcAndSettle(merchant, 10e6, 159_600e18, keccak256("SLIPPAGE-25BPS-OK"));
+        assertEq(idrxOut1, 160_000e18);
+        assertEq(out1.taxAmount, 800e18);
+        assertEq(out1.operationalAmount, 25_000e18);
+        assertEq(out1.sweptToVaultAmount, 7_000e18);
+
+        // 2. Tepat di lantai batas 50 bps (99,50%): minIdrxOut = Rp 159.200 -> tetap berhasil
+        (uint256 idrxOut2, MerchantAccount7702.SplitOutcome memory out2) =
+            swapRouter.swapUsdcAndSettle(merchant, 10e6, expectedFloor, keccak256("SLIPPAGE-EXACT-50BPS-OK"));
+        vm.stopPrank();
+
+        assertEq(idrxOut2, 160_000e18);
+        assertEq(out2.sweptToVaultAmount, 32_000e18);
+    }
+
+    function test_RevertWhen_MinIdrxOutViolates50BpsOracleFloor() public {
+        uint256 usdcIn = 10e6;
+        uint256 requiredFloor = 159_200e18; // 99.50% dari Rp 160.000
+
+        usdc.faucet(tourist, usdcIn);
+        vm.startPrank(tourist);
+        usdc.approve(address(swapRouter), usdcIn);
+
+        // 1. minIdrxOut = 0 (vektor sandwich attack) -> wajib ditolak dengan SlippageFloorViolated
+        vm.expectRevert(abi.encodeWithSelector(KoraSwapRouter.SlippageFloorViolated.selector, requiredFloor, 0));
+        swapRouter.swapUsdcAndSettle(merchant, usdcIn, 0, keccak256("SANDWICH-ZERO-MIN-OUT"));
+
+        // 2. minIdrxOut selisih > 0,50% (1 wei di bawah lantai 159.200 IDRX) -> wajib ditolak dengan SlippageFloorViolated
+        uint256 belowFloor = requiredFloor - 1;
+        vm.expectRevert(
+            abi.encodeWithSelector(KoraSwapRouter.SlippageFloorViolated.selector, requiredFloor, belowFloor)
+        );
+        swapRouter.swapUsdcAndSettle(merchant, usdcIn, belowFloor, keccak256("BELOW-50BPS-FLOOR"));
+        vm.stopPrank();
+
+        // 3. Jalur gasless relayer (swapUsdcWithPermitAndSettle) dengan minIdrxOut = 0 juga wajib ditolak
+        address relayer = makeAddr("maliciousRelayer");
+        uint256 deadline = block.timestamp + 30 minutes;
+        bytes32 permitTypehash =
+            keccak256("Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)");
+        bytes32 structHash = keccak256(abi.encode(permitTypehash, tourist, address(swapRouter), usdcIn, 0, deadline));
+        bytes32 digest = keccak256(abi.encodePacked("\x19\x01", usdc.DOMAIN_SEPARATOR(), structHash));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(touristPk, digest);
+
+        vm.prank(relayer);
+        vm.expectRevert(abi.encodeWithSelector(KoraSwapRouter.SlippageFloorViolated.selector, requiredFloor, 0));
+        swapRouter.swapUsdcWithPermitAndSettle(
+            tourist, merchant, usdcIn, 0, keccak256("RELAYER-ZERO-MIN-OUT"), deadline, v, r, s
+        );
+    }
+
+    function test_GracefulOpExFallback_NotBlockedByIdrxSlippageChecksWhenCircuitBreakerActive() public {
+        // Picu volatilitas ekstrem -12% (16.000 -> 14.080 = 1.200 bps > 500 bps)
+        oracleFeed.updateAnswer(14_080e8);
+
+        usdc.faucet(tourist, 20e6);
+        vm.startPrank(tourist);
+        usdc.approve(address(swapRouter), 20e6);
+
+        // 1. Meski minIdrxOut = 0 dikirim saat circuit breaker terpicu, fallback USDC tetap jalan tanpa SlippageFloorViolated
+        vm.expectEmit(true, false, false, true, address(swapRouter));
+        emit KoraSwapRouter.FxCircuitBreakerTriggered(merchant, 16_000e18, 14_080e18, 1_200, 10e6);
+
+        (uint256 idrxOut1,) =
+            swapRouter.swapUsdcAndSettle(merchant, 10e6, 0, keccak256("FALLBACK-WITH-ZERO-MIN-OUT"));
+        assertEq(idrxOut1, 0);
+        assertTrue(swapRouter.circuitBreakerTripped());
+        assertEq(usdc.balanceOf(merchant), 10e6);
+
+        // 2. Meski minIdrxOut sangat tinggi dikirim saat circuitBreakerTripped == true, fallback tetap jalan tanpa SlippageExceeded
+        (uint256 idrxOut2,) =
+            swapRouter.swapUsdcAndSettle(merchant, 10e6, 500_000e18, keccak256("FALLBACK-WITH-HIGH-MIN-OUT"));
+        vm.stopPrank();
+
+        assertEq(idrxOut2, 0);
+        assertEq(usdc.balanceOf(merchant), 20e6);
+        assertEq(idrx.balanceOf(merchant), 0);
     }
 }
