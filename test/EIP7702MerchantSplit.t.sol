@@ -181,7 +181,7 @@ contract EIP7702MerchantSplitTest is Test {
 
     function test_ERC7201NamespacedStorage_ZeroSlotCollision() public {
         bytes32 computedSlot =
-            keccak256(abi.encode(uint256(keccak256("kora.payfi.storage.MerchantAccount7702")) - 1))
+            keccak256(abi.encode(uint256(keccak256("meris.storage.MerchantAccount7702")) - 1))
                 & ~bytes32(uint256(0xff));
         assertEq(merchantImpl.ERC7201_STORAGE_SLOT(), computedSlot, "ERC-7201 slot constant mismatch");
 

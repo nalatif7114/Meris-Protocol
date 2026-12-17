@@ -25,9 +25,11 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
     uint16 public constant MIN_ELIGIBLE_CREDIT_SCORE = 400;
     uint256 public constant MIN_SPLIT_AMOUNT = 200;
 
-    /// @notice ERC-7201 slot for `"kora.payfi.storage.MerchantAccount7702"` (`keccak256(keccak256(id) - 1) & ~0xff`).
-    bytes32 public constant ERC7201_STORAGE_SLOT =
-        0xed0812872645e01d391aa6fbcdfef7861fc3becde81892489a6722f356ce9700;
+    bytes32 private constant MERCHANT_ACCOUNT_STORAGE_LOCATION =
+        0xc73f0202155b75c00eff342c9787ac9442656455cf8c5fa340f23a360bc89e00;
+
+    /// @notice ERC-7201 slot for `"meris.storage.MerchantAccount7702"` (`keccak256(abi.encode(uint256(keccak256(id)) - 1)) & ~bytes32(uint256(0xff))`).
+    bytes32 public constant ERC7201_STORAGE_SLOT = MERCHANT_ACCOUNT_STORAGE_LOCATION;
 
     bytes32 private constant EIP712_DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
@@ -50,8 +52,8 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
     TaxEscrowVault public immutable TAX_VAULT;
     IERC4626 public immutable SAVINGS_VAULT;
 
-    /// @custom:storage-location erc7201:kora.payfi.storage.MerchantAccount7702
-    struct MerchantStorage {
+    /// @custom:storage-location erc7201:meris.storage.MerchantAccount7702
+    struct MerchantAccountStorage {
         bool initialized;
         uint64 relayerExpiry;
         address owner;
@@ -65,8 +67,8 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         uint256 settlementCount;
         uint256 totalSweptToVaultIDR;
         uint256 totalLoanRepaidIDR;
-        address protocolCreditLine; // Populated only on the singleton IMPLEMENTATION storage
-        address protocolSwapRouter; // Populated only on the singleton IMPLEMENTATION storage
+        address protocolCreditLine;
+        address protocolSwapRouter;
     }
 
     struct SplitOutcome {
@@ -154,13 +156,13 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
     }
 
     modifier onlyOwner() {
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         if (msg.sender != _resolveOwner($)) revert UnauthorizedNotOwner(msg.sender);
         _;
     }
 
     modifier onlyRelayerOrOwner() {
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         address currentOwner = _resolveOwner($);
         if (msg.sender != currentOwner) {
             address swapRouter = activeSwapRouter();
@@ -202,7 +204,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         if (msg.sender != PROTOCOL_DEPLOYER) revert UnauthorizedProtocolDeployer(msg.sender);
         if (creditLine_ == address(0)) revert ZeroAddress();
 
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         $.protocolCreditLine = creditLine_;
         emit ProtocolCreditLineConfigured(creditLine_);
     }
@@ -210,7 +212,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
     /// @notice Returns the active `MerchantCreditLine` registered on the protocol singleton.
     function activeCreditLine() public view returns (address) {
         if (address(this) == IMPLEMENTATION) {
-            return _getMerchantStorage().protocolCreditLine;
+            return _getMerchantAccountStorage().protocolCreditLine;
         }
         return MerchantAccount7702(payable(IMPLEMENTATION)).activeCreditLine();
     }
@@ -221,7 +223,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         if (msg.sender != PROTOCOL_DEPLOYER) revert UnauthorizedProtocolDeployer(msg.sender);
         if (swapRouter_ == address(0)) revert ZeroAddress();
 
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         $.protocolSwapRouter = swapRouter_;
         emit ProtocolSwapRouterConfigured(swapRouter_);
     }
@@ -229,7 +231,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
     /// @notice Returns the active `KoraSwapRouter` registered on the protocol singleton.
     function activeSwapRouter() public view returns (address) {
         if (address(this) == IMPLEMENTATION) {
-            return _getMerchantStorage().protocolSwapRouter;
+            return _getMerchantAccountStorage().protocolSwapRouter;
         }
         return MerchantAccount7702(payable(IMPLEMENTATION)).activeSwapRouter();
     }
@@ -238,7 +240,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
     function initialize(address relayer_, uint64 expiry_) external onlyDelegated {
         if (msg.sender != address(this)) revert OnlySelfEOACanInitialize(msg.sender);
 
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         if ($.initialized) revert AlreadyInitialized();
 
         $.initialized = true;
@@ -251,7 +253,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
 
     /// @notice Permissionlessly materializes default self-ownership (`owner = address(this)`) inside a Type `0x04` tx.
     function activateSelfService() external onlyDelegated {
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         if (!$.initialized) {
             $.initialized = true;
             $.owner = address(this);
@@ -277,7 +279,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
 
         address resolvedTargetOwner = owner_ == address(0) ? address(this) : owner_;
 
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         address currentOwner = _resolveOwner($);
 
         uint256 currentNonce = $.sigNonce;
@@ -330,7 +332,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         nonReentrant
         returns (uint256 taxAmount, uint256 savingsAmount, uint256 operationalAmount, uint256 sharesMinted)
     {
-        MerchantStorage storage $ = _validateAndApplySessionSig(relayer_, expiry_, deadline, merchantSignature);
+        MerchantAccountStorage storage $ = _validateAndApplySessionSig(relayer_, expiry_, deadline, merchantSignature);
         SplitOutcome memory out = _executeSplit(amount, $);
         return (out.taxAmount, out.savingsAmount + out.sweptToVaultAmount, out.operationalAmount, out.sharesMinted);
     }
@@ -343,7 +345,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         uint256 deadline,
         bytes calldata merchantSignature
     ) external onlyDelegated nonReentrant returns (SplitOutcome memory outcome) {
-        MerchantStorage storage $ = _validateAndApplySessionSig(relayer_, expiry_, deadline, merchantSignature);
+        MerchantAccountStorage storage $ = _validateAndApplySessionSig(relayer_, expiry_, deadline, merchantSignature);
         return _executeSplit(amount, $);
     }
 
@@ -355,7 +357,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         nonReentrant
         returns (uint256 taxAmount, uint256 savingsAmount, uint256 operationalAmount, uint256 sharesMinted)
     {
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         SplitOutcome memory out = _executeSplit(amount, $);
         return (out.taxAmount, out.savingsAmount + out.sweptToVaultAmount, out.operationalAmount, out.sharesMinted);
     }
@@ -369,7 +371,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         nonReentrant
         returns (SplitOutcome memory outcome)
     {
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         return _executeSplit(amount, $);
     }
 
@@ -382,7 +384,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         returns (SplitOutcome memory outcome)
     {
         if (amount < MIN_SPLIT_AMOUNT) revert AmountTooSmall(amount, MIN_SPLIT_AMOUNT);
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         IDRX.safeTransferFrom(msg.sender, address(this), amount);
         emit IncomingQRISSettled(address(this), msg.sender, amount, qrisReferenceId);
         return _executeSplit(amount, $);
@@ -390,7 +392,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
 
     /// @notice Configures the liquid OpEx ceiling (`opexCapIDR_`) and `autoSweepEnabled_` flag (`onlyOwner`).
     function configureSweep(uint256 opexCapIDR_, bool autoSweepEnabled_) external onlyDelegated onlyOwner {
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         if (!$.initialized) {
             $.initialized = true;
             $.owner = address(this);
@@ -409,7 +411,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
     ) external onlyDelegated nonReentrant {
         if (block.timestamp > deadline) revert SignatureExpired(deadline, block.timestamp);
 
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         address currentOwner = _resolveOwner($);
 
         uint256 currentNonce = $.sigNonce;
@@ -454,7 +456,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
     }
 
     function setAuthorizedRelayer(address newRelayer, uint64 expiry) external onlyDelegated onlyOwner {
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         if (!$.initialized) {
             $.initialized = true;
             $.owner = address(this);
@@ -466,7 +468,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
     }
 
     function revokeRelayer() external onlyDelegated onlyOwner {
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         address previous = $.authorizedRelayer;
         $.authorizedRelayer = address(0);
         $.relayerExpiry = 0;
@@ -475,7 +477,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
 
     function transferOwnership(address newOwner) external onlyDelegated onlyOwner {
         if (newOwner == address(0)) revert ZeroAddress();
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         address previousOwner = _resolveOwner($);
         $.initialized = true;
         $.owner = newOwner;
@@ -483,11 +485,11 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
     }
 
     function owner() external view returns (address) {
-        return _resolveOwner(_getMerchantStorage());
+        return _resolveOwner(_getMerchantAccountStorage());
     }
 
     function getRelayerConfig() external view returns (address relayer, uint64 expiry, bool initialized) {
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         return ($.authorizedRelayer, $.relayerExpiry, $.initialized);
     }
 
@@ -496,7 +498,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         view
         returns (uint256 opexCapIDR, bool autoSweepEnabled, uint256 totalSweptToVaultIDR, uint256 totalLoanRepaidIDR)
     {
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         return ($.opexCapIDR, $.autoSweepEnabled, $.totalSweptToVaultIDR, $.totalLoanRepaidIDR);
     }
 
@@ -505,7 +507,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         view
         returns (uint256 grossProcessed, uint256 taxEscrowed, uint256 savingsDeposited, uint256 nonce)
     {
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         return ($.totalGrossProcessed, $.totalTaxEscrowed, $.totalSavingsDeposited, $.sigNonce);
     }
 
@@ -527,7 +529,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
             return profile;
         }
 
-        MerchantStorage storage $ = _getMerchantStorage();
+        MerchantAccountStorage storage $ = _getMerchantAccountStorage();
         uint256 volume = $.totalGrossProcessed;
         uint256 count = $.settlementCount;
         uint256 taxPaid = $.totalTaxEscrowed;
@@ -595,13 +597,13 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         uint64 expiry_,
         uint256 deadline,
         bytes calldata merchantSignature
-    ) private returns (MerchantStorage storage $) {
+    ) private returns (MerchantAccountStorage storage $) {
         if (relayer_ == address(0)) revert ZeroAddress();
         if (msg.sender != relayer_) revert UnauthorizedSplitExecutor(msg.sender);
         if (block.timestamp > deadline) revert SignatureExpired(deadline, block.timestamp);
         if (expiry_ != 0 && block.timestamp > expiry_) revert RelayerSessionExpired(expiry_, block.timestamp);
 
-        $ = _getMerchantStorage();
+        $ = _getMerchantAccountStorage();
         address currentOwner = _resolveOwner($);
 
         uint256 currentNonce = $.sigNonce;
@@ -628,7 +630,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         $.relayerExpiry = expiry_;
     }
 
-    function _executeSplit(uint256 amount, MerchantStorage storage $) private returns (SplitOutcome memory out) {
+    function _executeSplit(uint256 amount, MerchantAccountStorage storage $) private returns (SplitOutcome memory out) {
         if (amount < MIN_SPLIT_AMOUNT) revert AmountTooSmall(amount, MIN_SPLIT_AMOUNT);
 
         if (!$.initialized) {
@@ -717,13 +719,13 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         );
     }
 
-    function _resolveOwner(MerchantStorage storage $) private view returns (address) {
+    function _resolveOwner(MerchantAccountStorage storage $) private view returns (address) {
         return $.initialized ? $.owner : address(this);
     }
 
-    function _getMerchantStorage() private pure returns (MerchantStorage storage $) {
+    function _getMerchantAccountStorage() private pure returns (MerchantAccountStorage storage $) {
         assembly {
-            $.slot := ERC7201_STORAGE_SLOT
+            $.slot := MERCHANT_ACCOUNT_STORAGE_LOCATION
         }
     }
 }
