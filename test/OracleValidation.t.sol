@@ -3,6 +3,7 @@ pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import {MockIDRX} from "../src/MockIDRX.sol";
 import {MockUSDC} from "../src/MockUSDC.sol";
@@ -356,5 +357,88 @@ contract OracleValidationTest is Test {
         assertEq(idrxOut2, 0);
         assertEq(usdc.balanceOf(merchant), 20e6);
         assertEq(idrx.balanceOf(merchant), 0);
+    }
+
+    function testFuzz_OracleResilienceAndSlippageGuard(uint256 usdcAmount, int256 deviationBps, uint256 slippageBps)
+        public
+    {
+        usdcAmount = bound(usdcAmount, 1e6, 100_000e6);
+        deviationBps = bound(deviationBps, -2_000, 2_000);
+        slippageBps = bound(slippageBps, 0, 100);
+
+        uint256 extraReserve = 1_000_000_000e18;
+        idrx.mint(admin, extraReserve);
+        vm.startPrank(admin);
+        idrx.approve(address(swapRouter), extraReserve);
+        swapRouter.supplyIdrxLiquidity(extraReserve);
+        vm.stopPrank();
+
+        int256 newOracleAnswer = INITIAL_ORACLE_ANSWER + (INITIAL_ORACLE_ANSWER * deviationBps) / 10_000;
+        uint256 newRate18 = uint256(newOracleAnswer) * 1e10;
+        oracleFeed.updateAnswer(newOracleAnswer);
+
+        usdc.faucet(tourist, usdcAmount);
+        vm.prank(tourist);
+        usdc.approve(address(swapRouter), usdcAmount);
+
+        uint256 absDeviationBps = uint256(deviationBps < 0 ? -deviationBps : deviationBps);
+        uint256 expectedIdrxOut = swapRouter.quoteUsdcToIdrx(usdcAmount);
+        uint256 oracleMinOut = swapRouter.computeOracleMinOut(usdcAmount);
+        uint256 minIdrxOut = Math.mulDiv(expectedIdrxOut, 10_000 - slippageBps, 10_000);
+        bytes32 qrisRef = keccak256(abi.encode(usdcAmount, deviationBps, slippageBps));
+
+        if (absDeviationBps > 500) {
+            uint256 fallbackBefore = swapRouter.totalUsdcHeldInOpexFallback();
+            uint256 merchantUsdcBefore = usdc.balanceOf(merchant);
+
+            vm.prank(tourist);
+            (uint256 idrxOut,) = swapRouter.swapUsdcAndSettle(merchant, usdcAmount, minIdrxOut, qrisRef);
+
+            assertEq(idrxOut, 0);
+            assertTrue(swapRouter.circuitBreakerTripped());
+            assertEq(swapRouter.totalUsdcHeldInOpexFallback(), fallbackBefore + usdcAmount);
+            assertEq(usdc.balanceOf(merchant), merchantUsdcBefore + usdcAmount);
+            assertEq(swapRouter.anchorExchangeRate(), INITIAL_RATE_18);
+            assertEq(idrx.balanceOf(merchant), 0);
+            assertEq(taxVault.merchantLockedBalance(merchant), 0);
+            assertEq(savingsVault.balanceOf(merchant), 0);
+            return;
+        }
+
+        if (slippageBps > 50) {
+            assertLt(minIdrxOut, oracleMinOut);
+            vm.prank(tourist);
+            vm.expectRevert(
+                abi.encodeWithSelector(KoraSwapRouter.SlippageFloorViolated.selector, oracleMinOut, minIdrxOut)
+            );
+            swapRouter.swapUsdcAndSettle(merchant, usdcAmount, minIdrxOut, qrisRef);
+            return;
+        }
+
+        vm.prank(tourist);
+        (uint256 actualIdrxOut, MerchantAccount7702.SplitOutcome memory out) =
+            swapRouter.swapUsdcAndSettle(merchant, usdcAmount, minIdrxOut, qrisRef);
+
+        uint256 expectedTax = Math.mulDiv(expectedIdrxOut, 50, 10_000);
+        uint256 expectedBaseSavings = Math.mulDiv(expectedIdrxOut, 7_950, 10_000);
+        uint256 rawOperational = expectedIdrxOut - expectedTax - expectedBaseSavings;
+        uint256 expectedSwept = rawOperational > 25_000e18 ? rawOperational - 25_000e18 : 0;
+        uint256 expectedOperational = rawOperational - expectedSwept;
+        uint256 expectedTotalSavings = expectedBaseSavings + expectedSwept;
+
+        assertEq(actualIdrxOut, expectedIdrxOut);
+        assertEq(out.taxAmount, expectedTax);
+        assertEq(out.savingsAmount, expectedBaseSavings);
+        assertEq(out.sweptToVaultAmount, expectedSwept);
+        assertEq(out.operationalAmount, expectedOperational);
+        assertEq(out.taxAmount + out.savingsAmount + out.sweptToVaultAmount + out.operationalAmount, expectedIdrxOut);
+        assertEq(idrx.balanceOf(merchant), expectedOperational);
+        assertEq(idrx.balanceOf(address(savingsVault)), expectedTotalSavings);
+        assertEq(savingsVault.balanceOf(merchant), out.sharesMinted);
+        assertGt(out.sharesMinted, 0);
+        assertEq(taxVault.merchantLockedBalance(merchant), expectedTax);
+        assertFalse(swapRouter.circuitBreakerTripped());
+        assertEq(swapRouter.anchorExchangeRate(), newRate18);
+        assertEq(usdc.balanceOf(merchant), 0);
     }
 }

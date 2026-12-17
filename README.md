@@ -20,6 +20,19 @@
 
 ---
 
+## Proteksi Kurs & Likuiditas (`KoraSwapRouter.sol`)
+
+`KoraSwapRouter` menerapkan tiga lapis proteksi *on-chain* untuk menjaga integritas konversi `USDC -> IDRX` dan kontinuitas pembayaran *merchant*:
+
+- **Oracle Staleness Check & Positive Price Validation**  
+  Memvalidasi kurs dari oracle eksternal maupun fallback internal agar selalu bernilai positif (`answer > 0`) dan belum kedaluwarsa (`MAX_ORACLE_STALENESS = 1 hours`, `updatedAt != 0`, `answeredInRound >= roundId`, serta `updatedAt <= block.timestamp`). Pelanggaran langsung di-revert dengan `InvalidOraclePrice` atau `StaleOraclePrice`.
+- **FX Volatility Circuit Breaker & Graceful OpEx Fallback**  
+  Membatasi deviasi kurs maksimum sebesar `MAX_FX_DEVIATION_BPS = 500` (`5%`) terhadap `anchorExchangeRate`. Jika deviasi melampaui `5%` atau *circuit breaker* sedang aktif, transaksi tidak di-revert: `100%` dana `USDC` masuk utuh ke saldo `OpEx` *merchant*, `circuitBreakerTripped` berubah menjadi `true`, `totalUsdcHeldInOpexFallback` bertambah, dan event `FxCircuitBreakerTriggered` dipancarkan hingga dipulihkan melalui `resetCircuitBreaker`.
+- **Oracle-Derived Dynamic Slippage Guard**  
+  Menerapkan batas slippage maksimum `DEFAULT_MAX_SLIPPAGE_BPS = 50` (`0,50%`, atau lantai output `99,50%` melalui `computeOracleMinOut`). Setiap `minIdrxOut` di bawah lantai oracle—termasuk parameter `minIdrxOut = 0` pada vektor serangan MEV/*sandwich*—ditolak dengan `SlippageFloorViolated`.
+
+---
+
 ## Alamat Kontrak Ter-deploy (Base Sepolia `84532`)
 
 | Kontrak | Alamat |
