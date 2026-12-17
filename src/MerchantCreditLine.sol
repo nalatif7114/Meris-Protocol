@@ -9,69 +9,33 @@ import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/Reentrancy
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {IMerchantCreditLine, IMerchantCreditScoring} from "./interfaces/IMerchantCredit.sol";
 
-/**
- * @title MerchantCreditLine
- * @author Meris Protocol (Kora-PayFi) Engineering
- * @notice Pool fasilitas kredit modal kerja *undercollateralized* berbasis arus kas QRIS on-chain (`IDRX`).
- * @dev Fitur Utama & Invarian Keamanan:
- *      1. Cash-Flow Underwriting: Memvalidasi `creditScore` & `maxCreditLimitIDR` langsung dari
- *         telemetri `MerchantAccount7702.getCreditProfile(merchant)`.
- *      2. Transparent Fixed Facility Fee (`FLAT_FEE_BPS = 200` / 2,0%): Biaya layanan ringan tetap per pencairan
- *         tanpa bunga majemuk yang menjebak arus kas UMKM.
- *      3. Non-Custodial Disbursement Target: Mesmo dieksekusi secara gasless oleh `CREDIT_DISBURSER_ROLE` (Relayer),
- *         dana pinjaman `MockIDRX` SELALU dikirim eksklusif ke alamat EOA `merchant`.
- *      4. Atomic Auto-Repayment Hook (`repayFromSettlement`): Menerima potongan 15% dari setiap settlement QRIS
- *         hingga `activeDebtIDR[merchant] == 0`.
- */
+/// @notice Undercollateralized `IDRX` working-capital pool underwritten by on-chain QRIS cash-flow telemetry.
+/// @dev Disbursed principal always transfers exclusively to `merchant` even when triggered gaslessly by
+///      `CREDIT_DISBURSER_ROLE`, with a flat 2.00% (`200 bps`) facility fee and atomic settlement auto-repayment.
 contract MerchantCreditLine is IMerchantCreditLine, AccessControl, Pausable, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
-    // =============================================================
-    //                           CONSTANTS
-    // =============================================================
-
     bytes32 public constant CREDIT_DISBURSER_ROLE = keccak256("CREDIT_DISBURSER_ROLE");
-
     uint256 public constant BPS_DENOMINATOR = 10_000;
-
-    /// @notice Biaya fasilitas ringan tetap (2,00% = 200 bps) atas pokok pinjaman yang dicairkan.
     uint256 public constant FLAT_FEE_BPS = 200;
-
-    // =============================================================
-    //                           IMMUTABLES
-    // =============================================================
 
     IERC20 public immutable IDRX;
     IMerchantCreditScoring public immutable CREDIT_SCORING;
 
-    // =============================================================
-    //                            STORAGE
-    // =============================================================
-
     struct LoanAccount {
-        uint256 activeCycleOriginDebt; // Total kewajiban siklus pinjaman berjalan (untuk progress bar pelunasan)
-        uint256 activeCycleRepaid; // Nominal yang telah terbayar pada siklus berjalan
+        uint256 activeCycleOriginDebt;
+        uint256 activeCycleRepaid;
         uint256 cumulativePrincipalBorrowed;
         uint256 cumulativeRepaid;
         uint64 loanCount;
         uint64 lastDrawTimestamp;
     }
 
-    /// @notice Sisa kewajiban utang aktif (pokok + biaya ringan) tiap merchant dalam 18 desimal IDRX.
     mapping(address merchant => uint256 debt) public override activeDebtIDR;
-
-    /// @notice Detail telemetri siklus pinjaman tiap merchant.
     mapping(address merchant => LoanAccount account) public loanAccounts;
 
-    /// @notice Total utang aktif yang sedang beredar di seluruh merchant.
     uint256 public totalActiveReceivablesIDR;
-
-    /// @notice Akumulasi historis pokok modal kerja yang pernah disalurkan protokol.
     uint256 public totalHistoricalDisbursedIDR;
-
-    // =============================================================
-    //                            EVENTS
-    // =============================================================
 
     event LiquiditySupplied(address indexed provider, uint256 amount, uint256 poolAvailableLiquidity);
     event LiquidityWithdrawn(address indexed recipient, uint256 amount);
@@ -92,10 +56,6 @@ contract MerchantCreditLine is IMerchantCreditLine, AccessControl, Pausable, Ree
         uint256 remainingDebtIDR
     );
 
-    // =============================================================
-    //                            ERRORS
-    // =============================================================
-
     error ZeroAddress();
     error ZeroAmount();
     error UnauthorizedCreditCaller(address caller, address merchant);
@@ -104,16 +64,10 @@ contract MerchantCreditLine is IMerchantCreditLine, AccessControl, Pausable, Ree
     error InsufficientPoolLiquidity(uint256 availableLiquidity, uint256 requestedPrincipal);
     error NoActiveDebt(address merchant);
 
-    // =============================================================
-    //                          CONSTRUCTOR
-    // =============================================================
-
-    /**
-     * @param idrx_ Alamat kontrak `MockIDRX`.
-     * @param creditScoring_ Alamat singleton `MerchantAccount7702` penyedia `getCreditProfile`.
-     * @param admin_ Alamat pengelola `DEFAULT_ADMIN_ROLE`.
-     * @param disburser_ Alamat Relayer pemegang `CREDIT_DISBURSER_ROLE` untuk pencairan gasless.
-     */
+    /// @param idrx_ `MockIDRX` token contract.
+    /// @param creditScoring_ `MerchantAccount7702` singleton providing `getCreditProfile`.
+    /// @param admin_ Address granted `DEFAULT_ADMIN_ROLE`.
+    /// @param disburser_ Relayer address granted `CREDIT_DISBURSER_ROLE` for gasless draws.
     constructor(address idrx_, address creditScoring_, address admin_, address disburser_) {
         if (idrx_ == address(0) || creditScoring_ == address(0) || admin_ == address(0) || disburser_ == address(0)) {
             revert ZeroAddress();
@@ -127,18 +81,10 @@ contract MerchantCreditLine is IMerchantCreditLine, AccessControl, Pausable, Ree
         _grantRole(CREDIT_DISBURSER_ROLE, disburser_);
     }
 
-    // =============================================================
-    //                 CORE CREDIT LINE OPERATIONS
-    // =============================================================
-
-    /**
-     * @notice Mencairkan pinjaman modal kerja `MockIDRX` langsung ke saldo operasional EOA `merchant`.
-     * @dev Dapat dipanggil langsung oleh `merchant` atau secara gasless oleh pemegang `CREDIT_DISBURSER_ROLE`.
-     *      Dana selalu mendarat di `merchant`, tidak pernah ke `msg.sender`.
-     * @param merchant Alamat EOA merchant peminjam.
-     * @param amountIDR Nominal pokok modal kerja yang dicairkan (18 desimal IDRX).
-     * @return newActiveDebt Total kewajiban aktif merchant setelah pencairan.
-     */
+    /// @notice Disburses `amountIDR` of working-capital principal directly to `merchant`.
+    /// @param merchant Borrowing merchant EOA.
+    /// @param amountIDR Principal amount to draw (18-decimal `IDRX`).
+    /// @return newActiveDebt Total active debt (including the 2% flat facility fee) after disbursement.
     function drawCredit(address merchant, uint256 amountIDR)
         external
         whenNotPaused
@@ -161,7 +107,6 @@ contract MerchantCreditLine is IMerchantCreditLine, AccessControl, Pausable, Ree
         uint256 feeIDR = Math.mulDiv(amountIDR, FLAT_FEE_BPS, BPS_DENOMINATOR);
         uint256 addedObligation = amountIDR + feeIDR;
 
-        // Pastikan total pokok + utang berjalan tidak melampaui plafon kredit terverifikasi
         if (currentDebt + amountIDR > profile.maxCreditLimitIDR) {
             revert CreditLimitExceeded(currentDebt + amountIDR, profile.maxCreditLimitIDR);
         }
@@ -194,12 +139,8 @@ contract MerchantCreditLine is IMerchantCreditLine, AccessControl, Pausable, Ree
         emit CreditDrawn(merchant, msg.sender, amountIDR, feeIDR, newActiveDebt, profile.creditScore);
     }
 
-    /**
-     * @notice Hook pelunasan otomatis (dipanggil oleh `MerchantAccount7702._executeSplit` atau pelunasan manual).
-     * @param merchant Alamat EOA merchant yang utangnya dilunasi.
-     * @param maxRepayAmount Batas maksimum potongan IDRX yang disediakan pembayar (misal 15% dari QRIS masuk).
-     * @return actualRepaid Nominal IDRX aktual yang ditarik untuk mengurangi `activeDebtIDR`.
-     */
+    /// @notice Deducts up to `maxRepayAmount` from `msg.sender` toward `merchant`'s active debt.
+    /// @return actualRepaid Actual `IDRX` amount pulled (capped at `activeDebtIDR[merchant]`).
     function repayFromSettlement(address merchant, uint256 maxRepayAmount)
         external
         override
@@ -231,22 +172,14 @@ contract MerchantCreditLine is IMerchantCreditLine, AccessControl, Pausable, Ree
         emit CreditRepaidFromSettlement(merchant, msg.sender, actualRepaid, remainingDebt);
     }
 
-    // =============================================================
-    //                 POOL LIQUIDITY & GOVERNANCE
-    // =============================================================
-
-    /**
-     * @notice Menyuntikkan likuiditas modal kerja `MockIDRX` ke dalam pool kredit.
-     */
+    /// @notice Supplies `amount` of `IDRX` liquidity into the credit pool.
     function supplyLiquidity(uint256 amount) external nonReentrant {
         if (amount == 0) revert ZeroAmount();
         IDRX.safeTransferFrom(msg.sender, address(this), amount);
         emit LiquiditySupplied(msg.sender, amount, IDRX.balanceOf(address(this)));
     }
 
-    /**
-     * @notice Menarik kelebihan likuiditas menganggur dari pool kredit oleh admin protokol.
-     */
+    /// @notice Withdraws idle `IDRX` pool liquidity to `to`.
     function withdrawLiquidity(address to, uint256 amount) external onlyRole(DEFAULT_ADMIN_ROLE) nonReentrant {
         if (to == address(0)) revert ZeroAddress();
         if (amount == 0) revert ZeroAmount();
@@ -262,13 +195,7 @@ contract MerchantCreditLine is IMerchantCreditLine, AccessControl, Pausable, Ree
         _unpause();
     }
 
-    // =============================================================
-    //                         VIEW HELPERS
-    // =============================================================
-
-    /**
-     * @notice Mengembalikan ringkasan lengkap status pinjaman & plafon tersedia untuk suatu merchant.
-     */
+    /// @notice Returns the full loan status, credit eligibility, and available borrow headroom for `merchant`.
     function getMerchantLoanSummary(address merchant)
         external
         view

@@ -84,7 +84,6 @@ export default function App() {
   const { disconnect } = useDisconnect();
   const { switchChain } = useSwitchChain();
 
-  // Default landing view is Product Overview
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [cashierPresetIDR, setCashierPresetIDR] = useState<number | null>(null);
@@ -284,9 +283,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[var(--g-main)] text-[var(--ink)]">
-      {/* =================================================================== */}
-      {/* FIXED OPAQUE HEADER (72px Desktop / 56px Mobile · Equal .kora-wrap) */}
-      {/* =================================================================== */}
       <header className="kora-nav">
         <div className="kora-wrap flex h-full items-center justify-between gap-4">
           <a className="skip-link" href="#top">
@@ -295,7 +291,6 @@ export default function App() {
 
           {isOverview ? (
             <>
-              {/* Brand Mark (600 weight permitted exclusively on .mark--initial per layout-v4.md §5) */}
               <a
                 href="#top"
                 onClick={(e) => {
@@ -310,7 +305,6 @@ export default function App() {
                 <span className="text-[20px] font-medium tracking-[-0.025em]">Kora PayFi</span>
               </a>
 
-              {/* Centre Plain One-Word Section Anchors (nav--centre) */}
               <nav aria-label="Navigasi produk" className="hidden items-center gap-8 md:flex">
                 <a href="#produk" className="kora-nav-link">
                   Produk
@@ -326,7 +320,6 @@ export default function App() {
                 </a>
               </nav>
 
-              {/* Right Main Action + Mobile Sheet Toggle */}
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
@@ -350,7 +343,6 @@ export default function App() {
             </>
           ) : (
             <>
-              {/* Left: Back to Overview + Brand Mark */}
               <div className="flex items-center gap-4">
                 <button
                   type="button"
@@ -376,7 +368,6 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Centre: 3 Terminal Views with Drawn Underline & 2px Current Bar */}
               <nav aria-label="Navigasi terminal" className="hidden items-center gap-7 md:flex">
                 <button
                   type="button"
@@ -404,7 +395,6 @@ export default function App() {
                 </button>
               </nav>
 
-              {/* Right: Relayer Telemetry, Merchant Switcher, "+ Merchant baru", Wallet */}
               <div className="flex items-center gap-2">
                 <div
                   title={
@@ -426,7 +416,6 @@ export default function App() {
                   </span>
                 </div>
 
-                {/* Active Merchant Selector Group (44px tap height) */}
                 <div className="flex min-h-[44px] items-center rounded-[var(--r-btn)] border border-[var(--line-strong)] bg-[var(--g-alt)]">
                   <span
                     title={
@@ -469,7 +458,6 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Stage 7: 1-Click Self-Service Multi-Merchant Onboarding */}
                 <button
                   type="button"
                   onClick={() => setIsOnboardingModalOpen(true)}
@@ -517,7 +505,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* Full-Screen Mobile Menu Sheet for Overview (< 768px, 56px rows per system.md §Nav) */}
       {isOverview && mobileMenuOpen && (
         <div className="fixed inset-x-0 bottom-0 top-[var(--nav)] z-40 flex flex-col justify-between bg-[var(--g-main)] px-6 py-6 md:hidden">
           <nav aria-label="Menu seluler" className="kora-rows">
@@ -549,9 +536,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Content Container */}
       <main id="top" className={isOverview ? '' : 'pt-[var(--nav)]'}>
-        {/* Expandable Multi-Merchant Directory Bar in Terminal Mode */}
         {!isOverview && isEditingMerchant && (
           <section
             aria-label="Direktori akun merchant"
@@ -657,7 +642,6 @@ export default function App() {
           />
         ) : (
           <div className="kora-wrap pb-20 pt-8 sm:pt-10">
-            {/* Mobile Terminal View Switcher (44px tap targets) */}
             <nav
               aria-label="Tab terminal seluler"
               className="mb-8 grid grid-cols-3 gap-2 border-b border-[var(--line)] pb-4 md:hidden"
@@ -732,7 +716,6 @@ export default function App() {
         )}
       </main>
 
-      {/* Multi-Merchant EIP-7702 Self-Service Onboarding Modal */}
       <MerchantOnboardingModal
         isOpen={isOnboardingModalOpen}
         onClose={() => setIsOnboardingModalOpen(false)}

@@ -165,9 +165,6 @@ const settleUsdcSchema = z.object({
     .optional(),
 });
 
-/**
- * GET /api/health
- */
 app.get('/api/health', async (_req: Request, res: Response) => {
   try {
     const [balanceWei, creditResolution, stage7Resolution] = await Promise.all([
@@ -199,9 +196,6 @@ app.get('/api/health', async (_req: Request, res: Response) => {
   }
 });
 
-/**
- * GET /api/qris/transactions?merchant=0x...
- */
 app.get('/api/qris/transactions', (req: Request, res: Response) => {
   const merchantParam = typeof req.query.merchant === 'string' ? req.query.merchant : undefined;
   const merchantAddress = merchantParam && isAddress(merchantParam) ? merchantParam : undefined;
@@ -210,10 +204,7 @@ app.get('/api/qris/transactions', (req: Request, res: Response) => {
   });
 });
 
-/**
- * Handler bersama untuk `POST /api/qris/settle` dan `POST /api/qris/simulate-payment`.
- * Mengembalikan rincian pembagian dana termasuk `repaidAmountIDR` (15% Auto-Repay) dan `sweptToVaultIDR` (Auto-Sweep).
- */
+/** Shared handler for `/api/qris/settle` and `/api/qris/simulate-payment`. */
 async function handleQrisSettle(req: Request, res: Response): Promise<void> {
   const parsed = simulatePaymentSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -249,9 +240,6 @@ async function handleQrisSettle(req: Request, res: Response): Promise<void> {
 app.post('/api/qris/settle', handleQrisSettle);
 app.post('/api/qris/simulate-payment', handleQrisSettle);
 
-/**
- * POST /api/vault/simulate-yield
- */
 app.post('/api/vault/simulate-yield', async (req: Request, res: Response) => {
   const parsed = simulateYieldSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
@@ -283,9 +271,6 @@ app.post('/api/vault/simulate-yield', async (req: Request, res: Response) => {
   }
 });
 
-/**
- * POST /api/merchant/withdraw-operational
- */
 app.post('/api/merchant/withdraw-operational', async (req: Request, res: Response) => {
   const parsed = withdrawOperationalSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -319,10 +304,6 @@ app.post('/api/merchant/withdraw-operational', async (req: Request, res: Respons
   }
 });
 
-/**
- * STAGE 5: POST /api/merchant/configure-sweep
- * Body: { merchantAddress: "0x...", opexCapIDR: 100000, autoSweepEnabled: true }
- */
 app.post('/api/merchant/configure-sweep', async (req: Request, res: Response) => {
   const parsed = configureSweepSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -356,10 +337,6 @@ app.post('/api/merchant/configure-sweep', async (req: Request, res: Response) =>
   }
 });
 
-/**
- * STAGE 5: POST /api/credit/draw
- * Body: { merchantAddress: "0x...", amountIDR: 100000 }
- */
 app.post('/api/credit/draw', async (req: Request, res: Response) => {
   const parsed = drawCreditSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -392,10 +369,6 @@ app.post('/api/credit/draw', async (req: Request, res: Response) => {
   }
 });
 
-/**
- * STAGE 7: POST /api/merchant/onboard
- * Self-service 1-click EIP-7702 delegation (Burner EOA / Connected Wallet / Signed Type 0x04 Auth).
- */
 app.post('/api/merchant/onboard', async (req: Request, res: Response) => {
   const parsed = onboardMerchantSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
@@ -425,10 +398,6 @@ app.post('/api/merchant/onboard', async (req: Request, res: Response) => {
   }
 });
 
-/**
- * STAGE 7: POST /api/qris/settle-usdc
- * Atomic Cross-Currency QRIS Settlement: USDC -> KoraSwapRouter -> IDRX -> 3-Vault Split.
- */
 app.post('/api/qris/settle-usdc', async (req: Request, res: Response) => {
   const parsed = settleUsdcSchema.safeParse(req.body);
   if (!parsed.success) {

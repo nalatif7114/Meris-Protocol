@@ -10,54 +10,25 @@ import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/Reentrancy
 import {TaxEscrowVault} from "./TaxEscrowVault.sol";
 import {IMerchantCreditLine, IMerchantCreditScoring} from "./interfaces/IMerchantCredit.sol";
 
-/**
- * @title MerchantAccount7702
- * @author Meris Protocol (Kora-PayFi) Engineering
- * @notice Kontrak implementasi EIP-7702 untuk EOA Merchant UMKM pasca-Pectra dengan:
- *         - ERC-7201 Namespaced Storage (`0xed0812872645e01d391aa6fbcdfef7861fc3becde81892489a6722f356ce9700`)
- *         - Atomic 3-Way Settlement (`20%` OpEx, `79.5%` ERC-4626 Yield Vault, `0.5%` PPh Final Tax Escrow)
- *         - Stage 5 Dynamic OpEx Cap & Auto-Sweep ke `IDRXSavingsVault` (`sIDRX`)
- *         - Stage 5 On-Chain Cash-Flow Credit Telemetry (`getCreditProfile`: skor `0-1000` & `maxCreditLimitIDR`)
- *         - Stage 5 Auto-Repayment Hook (`15%` / `1500 bps` potong otomatis saat `activeDebtIDR > 0`)
- */
+/// @notice EIP-7702 account implementation for MSME merchant EOAs with ERC-7201 namespaced storage,
+///         atomic 3-way QRIS settlement (`20%` OpEx, `79.5%` ERC-4626 yield vault, `0.5%` tax escrow),
+///         dynamic OpEx cap auto-sweep, cash-flow credit scoring (`0-1000`), and `15%` loan auto-repayment.
 contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring {
     using SafeERC20 for IERC20;
 
-    // =============================================================
-    //                    CONSTANTS & BPS CONFIG
-    // =============================================================
-
-    /// @notice Penyebut basis poin (100,00% = 10.000 bps).
     uint256 public constant BPS_DENOMINATOR = 10_000;
-
-    /// @notice Alokasi PPh Final UMKM: 0,50% = 50 bps -> `TaxEscrowVault`.
     uint256 public constant TAX_BPS = 50;
-
-    /// @notice Alokasi laba/tabungan produktif: 79,50% = 7.950 bps -> `IDRXSavingsVault` (ERC-4626).
     uint256 public constant SAVINGS_BPS = 7_950;
-
-    /// @notice Alokasi dana operasional cair: 20,00% = 2.000 bps -> tetap cair di saldo EOA merchant.
     uint256 public constant OPERATIONAL_BPS = 2_000;
-
-    /// @notice Potongan cicilan otomatis kredit modal kerja saat `activeDebtIDR > 0`: 15,00% = 1.500 bps.
     uint256 public constant AUTO_REPAY_BPS = 1_500;
-
-    /// @notice Rasio plafon kredit dasar terhadap total volume QRIS terverifikasi: 30,00% = 3.000 bps.
     uint256 public constant MAX_CREDIT_VOLUME_BPS = 3_000;
-
-    /// @notice Skor kredit minimum agar memenuhi syarat penarikan modal kerja (`0 - 1000`).
     uint16 public constant MIN_ELIGIBLE_CREDIT_SCORE = 400;
-
-    /// @notice Batas minimum nominal split (200 wei = 2e-16 IDRX) agar potongan pajak 0,5% >= 1 wei.
     uint256 public constant MIN_SPLIT_AMOUNT = 200;
 
-    /**
-     * @notice Lokasi slot ERC-7201 untuk namespace `"kora.payfi.storage.MerchantAccount7702"`.
-     */
+    /// @notice ERC-7201 slot for `"kora.payfi.storage.MerchantAccount7702"` (`keccak256(keccak256(id) - 1) & ~0xff`).
     bytes32 public constant ERC7201_STORAGE_SLOT =
         0xed0812872645e01d391aa6fbcdfef7861fc3becde81892489a6722f356ce9700;
 
-    // --- EIP-712 Constants (Stateless / Zero Root Storage Slots) ---
     bytes32 private constant EIP712_DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
     bytes32 private constant NAME_HASH = keccak256("KoraMerchantAccount7702");
@@ -72,51 +43,30 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         "MerchantOnboarding(address merchantEOA,address owner,address relayer,uint64 expiry,uint256 nonce,uint256 deadline)"
     );
 
-    // =============================================================
-    //                           IMMUTABLES
-    // =============================================================
-
-    /// @notice Alamat kontrak singleton implementasi untuk mencegah pemanggilan langsung non-delegasi.
+    /// @notice Singleton implementation address used to block direct non-delegated calls (`address(this) == IMPLEMENTATION`).
     address public immutable IMPLEMENTATION;
-
-    /// @notice Alamat deployer protokol yang berhak menghubungkan modul `MerchantCreditLine` pada singleton.
     address public immutable PROTOCOL_DEPLOYER;
-
-    /// @notice Kontrak token pembayaran `MockIDRX`.
     IERC20 public immutable IDRX;
-
-    /// @notice Kontrak brankas pajak PPh Final UMKM 0,5%.
     TaxEscrowVault public immutable TAX_VAULT;
-
-    /// @notice Kontrak brankas tabungan produktif ERC-4626 79,5%.
     IERC4626 public immutable SAVINGS_VAULT;
-
-    // =============================================================
-    //                ERC-7201 NAMESPACED STORAGE
-    // =============================================================
 
     /// @custom:storage-location erc7201:kora.payfi.storage.MerchantAccount7702
     struct MerchantStorage {
-        // Slot +0 (29 bytes: 1 + 8 + 20)
         bool initialized;
         uint64 relayerExpiry;
         address owner;
-        // Slot +1 (21 bytes: 20 + 1)
         address authorizedRelayer;
         bool autoSweepEnabled;
-        // Slot +2..+5 (Core accounting & replay protection)
         uint256 sigNonce;
-        uint256 totalGrossProcessed; // == totalVolumeIDR
-        uint256 totalTaxEscrowed; // == totalTaxPaidIDR
+        uint256 totalGrossProcessed;
+        uint256 totalTaxEscrowed;
         uint256 totalSavingsDeposited;
-        // Slot +6..+10 (Stage 5 Sweep & Credit Telemetry)
         uint256 opexCapIDR;
         uint256 settlementCount;
         uint256 totalSweptToVaultIDR;
         uint256 totalLoanRepaidIDR;
-        address protocolCreditLine; // Hanya diisi pada storage singleton IMPLEMENTATION
-        // Slot +11 (Stage 7 Cross-Currency Swap Router wiring pada singleton IMPLEMENTATION)
-        address protocolSwapRouter;
+        address protocolCreditLine; // Populated only on the singleton IMPLEMENTATION storage
+        address protocolSwapRouter; // Populated only on the singleton IMPLEMENTATION storage
     }
 
     struct SplitOutcome {
@@ -127,10 +77,6 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         uint256 operationalAmount;
         uint256 sharesMinted;
     }
-
-    // =============================================================
-    //                            EVENTS
-    // =============================================================
 
     event MerchantAccountInitialized(
         address indexed merchantEOA,
@@ -171,9 +117,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
     );
 
     event SweepRulesConfigured(address indexed merchantEOA, uint256 opexCapIDR, bool autoSweepEnabled);
-
     event ProtocolCreditLineConfigured(address indexed creditLine);
-
     event ProtocolSwapRouterConfigured(address indexed swapRouter);
 
     event IncomingQRISSettled(
@@ -184,12 +128,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
     );
 
     event OperationalFundsWithdrawn(address indexed merchantEOA, address indexed recipient, uint256 amount);
-
     event NativeETHWithdrawn(address indexed merchantEOA, address indexed recipient, uint256 amount);
-
-    // =============================================================
-    //                            ERRORS
-    // =============================================================
 
     error ZeroAddress();
     error ZeroAmount();
@@ -208,10 +147,6 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
     error ZeroSavingsSharesMinted();
     error AssetVaultMismatch();
     error ETHTransferFailed();
-
-    // =============================================================
-    //                           MODIFIERS
-    // =============================================================
 
     modifier onlyDelegated() {
         if (address(this) == IMPLEMENTATION) revert DirectImplementationCallForbidden();
@@ -243,10 +178,6 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         _;
     }
 
-    // =============================================================
-    //                          CONSTRUCTOR
-    // =============================================================
-
     constructor(address idrx_, address taxVault_, address savingsVault_) {
         if (idrx_ == address(0) || taxVault_ == address(0) || savingsVault_ == address(0)) {
             revert ZeroAddress();
@@ -265,14 +196,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
 
     receive() external payable {}
 
-    // =============================================================
-    //            SINGLETON PROTOCOL CREDIT LINE WIRING
-    // =============================================================
-
-    /**
-     * @notice Menghubungkan kontrak `MerchantCreditLine` pada singleton `IMPLEMENTATION`.
-     * @dev Hanya dapat dipanggil langsung pada alamat `IMPLEMENTATION` oleh `PROTOCOL_DEPLOYER`.
-     */
+    /// @notice Wires `MerchantCreditLine` on the `IMPLEMENTATION` singleton (`PROTOCOL_DEPLOYER` only).
     function setProtocolCreditLine(address creditLine_) external {
         if (address(this) != IMPLEMENTATION) revert MustCallOnImplementationSingleton();
         if (msg.sender != PROTOCOL_DEPLOYER) revert UnauthorizedProtocolDeployer(msg.sender);
@@ -283,9 +207,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         emit ProtocolCreditLineConfigured(creditLine_);
     }
 
-    /**
-     * @notice Mengembalikan alamat `MerchantCreditLine` aktif yang terdaftar pada singleton protokol.
-     */
+    /// @notice Returns the active `MerchantCreditLine` registered on the protocol singleton.
     function activeCreditLine() public view returns (address) {
         if (address(this) == IMPLEMENTATION) {
             return _getMerchantStorage().protocolCreditLine;
@@ -293,10 +215,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         return MerchantAccount7702(payable(IMPLEMENTATION)).activeCreditLine();
     }
 
-    /**
-     * @notice Menghubungkan kontrak `KoraSwapRouter` pada singleton `IMPLEMENTATION` (Stage 7).
-     * @dev Hanya dapat dipanggil langsung pada alamat `IMPLEMENTATION` oleh `PROTOCOL_DEPLOYER`.
-     */
+    /// @notice Wires `KoraSwapRouter` on the `IMPLEMENTATION` singleton (`PROTOCOL_DEPLOYER` only).
     function setProtocolSwapRouter(address swapRouter_) external {
         if (address(this) != IMPLEMENTATION) revert MustCallOnImplementationSingleton();
         if (msg.sender != PROTOCOL_DEPLOYER) revert UnauthorizedProtocolDeployer(msg.sender);
@@ -307,9 +226,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         emit ProtocolSwapRouterConfigured(swapRouter_);
     }
 
-    /**
-     * @notice Mengembalikan alamat `KoraSwapRouter` aktif yang terdaftar pada singleton protokol.
-     */
+    /// @notice Returns the active `KoraSwapRouter` registered on the protocol singleton.
     function activeSwapRouter() public view returns (address) {
         if (address(this) == IMPLEMENTATION) {
             return _getMerchantStorage().protocolSwapRouter;
@@ -317,10 +234,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         return MerchantAccount7702(payable(IMPLEMENTATION)).activeSwapRouter();
     }
 
-    // =============================================================
-    //                 INITIALIZATION & SESSION KEYS
-    // =============================================================
-
+    /// @notice Initializes a delegated EOA when called directly by the EOA itself (`msg.sender == address(this)`).
     function initialize(address relayer_, uint64 expiry_) external onlyDelegated {
         if (msg.sender != address(this)) revert OnlySelfEOACanInitialize(msg.sender);
 
@@ -335,13 +249,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         emit MerchantAccountInitialized(address(this), address(this), relayer_, expiry_);
     }
 
-    /**
-     * @notice Stage 7 Self-Service Activation: Mengaktifkan storage EOA merchant secara mandiri
-     *         di dalam transaksi delegasi EIP-7702 Type `0x04` tanpa memerlukan whitelist kontrak
-     *         maupun ETH di saldo EOA merchant.
-     * @dev Aman dipanggil secara permissionless karena hanya mematerialisasikan default `owner = address(this)`
-     *      apabila akun belum diinisialisasi (idempotent bila sudah diinisialisasi).
-     */
+    /// @notice Permissionlessly materializes default self-ownership (`owner = address(this)`) inside a Type `0x04` tx.
     function activateSelfService() external onlyDelegated {
         MerchantStorage storage $ = _getMerchantStorage();
         if (!$.initialized) {
@@ -351,15 +259,12 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         }
     }
 
-    /**
-     * @notice Stage 7 Gasless 1-Click Onboarding: Menginisialisasi kepemilikan EOA merchant dan session key
-     *         Relayer dalam 1 transaksi `Type 0x04` menggunakan tanda tangan EIP-712 tanpa pembayaran awal.
-     * @param owner_ Pemilik otoritatif brankas (gunakan `address(0)` atau `address(this)` untuk self-owned EOA).
-     * @param relayer_ Alamat Relayer yang diizinkan memicu auto-split.
-     * @param expiry_ Batas waktu sesi Relayer (`0` untuk sesi berkelanjutan hingga dicabut).
-     * @param deadline Batas kedaluwarsa tanda tangan EIP-712.
-     * @param merchantSignature Tanda tangan ECDSA dari pemilik EOA saat ini.
-     */
+    /// @notice Gasless EIP-712 onboarding setting `owner_` and session `relayer_` in a single Type `0x04` transaction.
+    /// @param owner_ Vault owner (`address(0)` or `address(this)` defaults to self-owned EOA).
+    /// @param relayer_ Relayer authorized to trigger split settlement.
+    /// @param expiry_ Relayer session expiration (`0` for non-expiring until revoked).
+    /// @param deadline EIP-712 signature expiration timestamp.
+    /// @param merchantSignature ECDSA signature from the current EOA owner.
     function initializeWithSig(
         address owner_,
         address relayer_,
@@ -412,9 +317,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         }
     }
 
-    /**
-     * @notice Onboarding gasless 1-transaksi oleh Relayer + eksekusi langsung split settlement.
-     */
+    /// @notice Gaslessly authorizes `relayer_` via EIP-712 and immediately executes the 3-way split.
     function initializeAndAutoSplitWithSig(
         uint256 amount,
         address relayer_,
@@ -432,10 +335,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         return (out.taxAmount, out.savingsAmount + out.sweptToVaultAmount, out.operationalAmount, out.sharesMinted);
     }
 
-    /**
-     * @notice Varian Stage 5 dari onboarding gasless yang mengembalikan rincian `SplitOutcome` lengkap
-     *         termasuk `repaidAmount` (cicilan kredit 15%) dan `sweptToVaultAmount` (auto-sweep OpEx cap).
-     */
+    /// @notice Gaslessly authorizes `relayer_` via EIP-712 and executes full Stage 5 settlement returning `SplitOutcome`.
     function initializeAndSplitSettlementWithSig(
         uint256 amount,
         address relayer_,
@@ -447,13 +347,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         return _executeSplit(amount, $);
     }
 
-    // =============================================================
-    //         CORE PAYFI AUTO-SPLIT & STAGE 5 SETTLEMENT
-    // =============================================================
-
-    /**
-     * @notice Fungsi kompatibel Stage 1-4 untuk membagi saldo `MockIDRX` di EOA merchant secara atomik.
-     */
+    /// @notice Splits `amount` of `IDRX` held in the delegated merchant EOA (Stage 1-4 return tuple).
     function executeAutoSplit(uint256 amount)
         external
         onlyDelegated
@@ -466,13 +360,8 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         return (out.taxAmount, out.savingsAmount + out.sweptToVaultAmount, out.operationalAmount, out.sharesMinted);
     }
 
-    /**
-     * @notice Fungsi settlement Stage 5 yang memproses:
-     *         1. Auto-Repayment 15% (`1500 bps`) ke `MerchantCreditLine` jika `activeDebtIDR > 0`.
-     *         2. Split sisa dana: `0,5%` Pajak PPh -> `79,5%` Tabungan `sIDRX` -> `20,0%` Operasional Cair.
-     *         3. Dynamic OpEx Cap Auto-Sweep: jika `autoSweepEnabled` aktif dan saldo operasional melampaui
-     *            `opexCapIDR`, kelebihan porsi operasional otomatis disetor ke `IDRXSavingsVault` (`sIDRX`).
-     */
+    /// @notice Executes `15%` loan auto-repayment (when active debt exists), `0.5% / 79.5% / 20%` vault split,
+    ///         and dynamic OpEx cap auto-sweep into `IDRXSavingsVault`.
     function executeSplitSettlement(uint256 amount)
         external
         onlyDelegated
@@ -484,13 +373,8 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         return _executeSplit(amount, $);
     }
 
-    /**
-     * @notice Stage 7 Self-Service Incoming QRIS Settlement: Menarik `amount` `MockIDRX` baru dari pembayar/Relayer
-     *         ke EOA merchant yang telah terdelegasi EIP-7702 dan langsung membagi dana baru tersebut secara atomik.
-     * @dev Memungkinkan EOA mana pun yang baru menandatangani delegasi EIP-7702 Type `0x04` langsung menerima
-     *      settlement QRIS tanpa whitelist maupun pre-registrasi session key, sementara saldo OpEx 20% yang
-     *      sudah mengendap di EOA tetap terlindungi penuh.
-     */
+    /// @notice Pulls `amount` of new `IDRX` from `msg.sender` and atomically settles ONLY that incoming amount,
+    ///         preserving pre-existing liquid OpEx balances without requiring session-key pre-registration.
     function settleIncomingIDRX(uint256 amount, bytes32 qrisReferenceId)
         external
         onlyDelegated
@@ -504,14 +388,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         return _executeSplit(amount, $);
     }
 
-    // =============================================================
-    //          STAGE 5: PROGRAMMABLE OPEX CAP & AUTO-SWEEP
-    // =============================================================
-
-    /**
-     * @notice Mengatur batas maksimum saldo operasional cair (`opexCapIDR`) dan status `autoSweepEnabled`.
-     * @dev Hanya dapat dipanggil langsung oleh pemilik EOA merchant (`onlyOwner`).
-     */
+    /// @notice Configures the liquid OpEx ceiling (`opexCapIDR_`) and `autoSweepEnabled_` flag (`onlyOwner`).
     function configureSweep(uint256 opexCapIDR_, bool autoSweepEnabled_) external onlyDelegated onlyOwner {
         MerchantStorage storage $ = _getMerchantStorage();
         if (!$.initialized) {
@@ -523,9 +400,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         emit SweepRulesConfigured(address(this), opexCapIDR_, autoSweepEnabled_);
     }
 
-    /**
-     * @notice Mengatur aturan `opexCapIDR` & `autoSweepEnabled` secara gasless menggunakan tanda tangan EIP-712 pemilik EOA.
-     */
+    /// @notice Gaslessly updates `opexCapIDR_` and `autoSweepEnabled_` using an EIP-712 owner signature.
     function configureSweepWithSig(
         uint256 opexCapIDR_,
         bool autoSweepEnabled_,
@@ -559,10 +434,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         emit SweepRulesConfigured(address(this), opexCapIDR_, autoSweepEnabled_);
     }
 
-    // =============================================================
-    //              OWNER-EXCLUSIVE TREASURY & GOVERNANCE
-    // =============================================================
-
+    /// @notice Transfers `amount` of liquid operational `IDRX` to `to` (`onlyOwner`).
     function withdrawOperational(address to, uint256 amount) external onlyDelegated onlyOwner nonReentrant {
         if (to == address(0)) revert ZeroAddress();
         if (amount == 0) revert ZeroAmount();
@@ -571,6 +443,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         emit OperationalFundsWithdrawn(address(this), to, amount);
     }
 
+    /// @notice Transfers `amount` of native ETH held by the delegated EOA to `to` (`onlyOwner`).
     function withdrawNativeETH(address payable to, uint256 amount) external onlyDelegated onlyOwner nonReentrant {
         if (to == address(0)) revert ZeroAddress();
         if (amount == 0) revert ZeroAmount();
@@ -609,10 +482,6 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         emit OwnershipTransferred(address(this), previousOwner, newOwner);
     }
 
-    // =============================================================
-    //           VIEW FUNCTIONS & ON-CHAIN CREDIT TELEMETRY
-    // =============================================================
-
     function owner() external view returns (address) {
         return _resolveOwner(_getMerchantStorage());
     }
@@ -640,16 +509,13 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         return ($.totalGrossProcessed, $.totalTaxEscrowed, $.totalSavingsDeposited, $.sigNonce);
     }
 
-    /**
-     * @notice Menghitung profil kredit on-chain (`0 - 1000`) dan plafon pinjaman (`maxCreditLimitIDR`)
-     *         berdasarkan volume omzet QRIS terverifikasi, frekuensi transaksi, dan kepatuhan pajak PPh 0,5%.
-     * @dev Aman dipanggil baik langsung pada `merchant` (EOA terdelegasi) maupun melalui singleton `IMPLEMENTATION`
-     *      (mengembalikan profil nol tanpa revert apabila EOA merchant belum terdelegasi).
-     */
+    /// @notice Computes the on-chain credit score (`0-1000`) and `maxCreditLimitIDR` (`30%` of verified volume
+    ///         scaled by tax compliance). Safe to call on `IMPLEMENTATION` or directly on a delegated `merchant`.
     function getCreditProfile(address merchant) external view override returns (CreditProfile memory profile) {
         if (merchant == address(0)) return profile;
 
         if (merchant != address(this)) {
+            // Verify EIP-7702 delegation designator `0xef0100 || IMPLEMENTATION` (23 bytes) before forwarding.
             bytes memory expectedCode = abi.encodePacked(hex"ef0100", IMPLEMENTATION);
             if (merchant.code.length != 23 || keccak256(merchant.code) != keccak256(expectedCode)) {
                 return profile;
@@ -674,7 +540,7 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
             return profile;
         }
 
-        // Benchmark kepatuhan pajak: minimal 42 bps dari volume kotor (mengakomodasi potongan utang 15% sebelum pajak 50 bps)
+        // 42 bps tax compliance benchmark accommodates 15% pre-split debt repayment ahead of the 50 bps tax slice.
         uint256 benchmarkTax = Math.mulDiv(volume, 42, BPS_DENOMINATOR);
         uint256 complianceBps = benchmarkTax == 0 || taxPaid >= benchmarkTax
             ? BPS_DENOMINATOR
@@ -682,17 +548,14 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         if (complianceBps > BPS_DENOMINATOR) complianceBps = BPS_DENOMINATOR;
         profile.taxComplianceBps = complianceBps;
 
-        // 1. Skor Volume QRIS Terverifikasi (0 - 450 poin; skala penuh pada Rp 1.000.000 untuk kelincahan UMKM/testnet)
         uint256 volumeBase = volume >= 50_000e18 ? 150 : Math.mulDiv(volume, 150, 50_000e18);
         uint256 volumeRamp = Math.mulDiv(volume, 300, 1_000_000e18);
         if (volumeRamp > 300) volumeRamp = 300;
         uint256 volumePoints = volumeBase + volumeRamp;
 
-        // 2. Skor Konsistensi & Frekuensi Settlement (0 - 250 poin; 50 poin per transaksi hingga 5 transaksi)
         uint256 frequencyPoints = count * 50;
         if (frequencyPoints > 250) frequencyPoints = 250;
 
-        // 3. Skor Kepatuhan Pajak PPh Final 0,5% (0 - 300 poin)
         uint256 taxPoints = Math.mulDiv(300, complianceBps, BPS_DENOMINATOR);
 
         uint256 rawScore = volumePoints + frequencyPoints + taxPoints;
@@ -702,7 +565,6 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         profile.eligible = rawScore >= MIN_ELIGIBLE_CREDIT_SCORE;
 
         if (profile.eligible) {
-            // Plafon maksimal = 30% dari totalVolumeIDR dikalikan rasio kepatuhan pajak (0 - 100%)
             uint256 baseLimit = Math.mulDiv(volume, MAX_CREDIT_VOLUME_BPS, BPS_DENOMINATOR);
             profile.maxCreditLimitIDR = Math.mulDiv(baseLimit, complianceBps, BPS_DENOMINATOR);
         }
@@ -711,10 +573,6 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
     function domainSeparator() public view returns (bytes32) {
         return keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, NAME_HASH, VERSION_HASH, block.chainid, address(this)));
     }
-
-    // =============================================================
-    //           TOKEN RECEIVER HOOKS (EIP-7702 SAFE EOA)
-    // =============================================================
 
     function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
         return this.onERC721Received.selector;
@@ -731,10 +589,6 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
     {
         return this.onERC1155BatchReceived.selector;
     }
-
-    // =============================================================
-    //                       INTERNAL LOGIC
-    // =============================================================
 
     function _validateAndApplySessionSig(
         address relayer_,
@@ -786,10 +640,9 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
         uint256 balanceBefore = IDRX.balanceOf(address(this));
         if (balanceBefore < amount) revert InsufficientIDRXBalance(balanceBefore, amount);
 
-        // Saldo operasional cair yang sudah mengendap di EOA sebelum transaksi settlement ini masuk
+        // Pre-existing liquid OpEx in the EOA prior to this incoming settlement amount.
         uint256 preExistingOpEx = balanceBefore - amount;
 
-        // 1. Auto-Repayment Hook (15% / 1500 bps) jika merchant memiliki utang aktif pada MerchantCreditLine
         address creditLineAddr = activeCreditLine();
         if (creditLineAddr != address(0)) {
             uint256 activeDebt = IMerchantCreditLine(creditLineAddr).activeDebtIDR(address(this));
@@ -806,12 +659,10 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
 
         uint256 distributable = amount - out.repaidAmount;
 
-        // 2. Hitung rasio 3 kantong atas dana bersih pasca-potongan cicilan kredit
         out.taxAmount = Math.mulDiv(distributable, TAX_BPS, BPS_DENOMINATOR);
         out.savingsAmount = Math.mulDiv(distributable, SAVINGS_BPS, BPS_DENOMINATOR);
         out.operationalAmount = distributable - out.taxAmount - out.savingsAmount;
 
-        // 3. Evaluasi Dynamic OpEx Cap & Auto-Sweep ke IDRXSavingsVault
         if ($.autoSweepEnabled && out.operationalAmount > 0) {
             uint256 cap = $.opexCapIDR;
             if (preExistingOpEx >= cap) {
@@ -824,7 +675,6 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
 
         uint256 totalVaultDeposit = out.savingsAmount + out.sweptToVaultAmount;
 
-        // 4. Effects sebelum Interactions (CEI Pattern)
         $.totalGrossProcessed += amount;
         $.totalTaxEscrowed += out.taxAmount;
         $.totalSavingsDeposited += totalVaultDeposit;
@@ -833,7 +683,6 @@ contract MerchantAccount7702 is ReentrancyGuardTransient, IMerchantCreditScoring
             $.settlementCount += 1;
         }
 
-        // 5. Eksekusi transfer ke TaxEscrowVault & IDRXSavingsVault
         if (out.taxAmount > 0) {
             IDRX.forceApprove(address(TAX_VAULT), out.taxAmount);
             TAX_VAULT.accrueTax(address(this), out.taxAmount);

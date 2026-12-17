@@ -127,11 +127,9 @@ export function LandingOverview({
   const [dailyOmzetIDR, setDailyOmzetIDR] = useState<number>(1_500_000);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Hero diagram state + WCAG 2.2.2 pause control (motion.md: 32px disc on loops > 5s)
   const [sampleIdx, setSampleIdx] = useState<number>(0);
   const [diagramPaused, setDiagramPaused] = useState<boolean>(false);
 
-  // Interactive App-Frame selected row
   const [selectedRowIdx, setSelectedRowIdx] = useState<number>(0);
 
   const resolvedContracts = useMemo(
@@ -156,7 +154,6 @@ export function LandingOverview({
 
   const merchantConfigured = isConfiguredAddress(merchantAddress);
 
-  // Live Base Sepolia Telemetry via Wagmi hooks
   const { data: merchantBytecode } = useBytecode({
     address: merchantAddress,
     chainId: baseSepolia.id,
@@ -282,13 +279,9 @@ export function LandingOverview({
 
   return (
     <div className="w-full">
-      {/* =================================================================== */}
-      {/* SCREEN 1: HERO SPLIT (100svh · Category + Buyer · 1 Hard Fact)      */}
-      {/* =================================================================== */}
       <section className="kora-section kora-section--hero justify-between" aria-labelledby="hero-h">
         <div className="kora-wrap my-auto">
           <div className="kora-grid items-start">
-            {/* Left span-5: Plain category headline, 24-word mechanism lead, 2 buttons */}
             <div className="lg:col-span-5">
               <p className="kora-enter-1 mb-4 text-[14px] text-[var(--muted)]">
                 Base Sepolia 84532 · 0 ETH biaya gas bagi merchant
@@ -320,7 +313,6 @@ export function LandingOverview({
               </div>
             </div>
 
-            {/* Right span-6 start-7: Live Settlement Lanes Diagram with Pause Disc */}
             <div className="mt-8 lg:col-span-6 lg:col-start-7 lg:mt-0">
               <div
                 className={`kora-lit-stage kora-enter-visual p-6 sm:p-7 ${
@@ -346,7 +338,6 @@ export function LandingOverview({
                   </button>
                 </div>
 
-                {/* 3-Lane Diagram (diagrams.md: one input, core processor, three parallel lanes) */}
                 <div className="py-5">
                   <svg
                     viewBox="0 0 540 216"
@@ -379,7 +370,6 @@ export function LandingOverview({
                       fill="none"
                     />
 
-                    {/* Single 3.2s Synchronized Pulse Lines */}
                     <path
                       d="M 122 108 L 194 108"
                       stroke="#10B981"
@@ -409,7 +399,6 @@ export function LandingOverview({
                       className="kora-pulse-line"
                     />
 
-                    {/* Input Node */}
                     <rect
                       x="4"
                       y="74"
@@ -435,7 +424,6 @@ export function LandingOverview({
                         : `Rp ${(activeSample.grossIDR / 1000).toFixed(0)}k`}
                     </text>
 
-                    {/* Core Processor Node */}
                     <rect
                       x="194"
                       y="64"
@@ -477,7 +465,6 @@ export function LandingOverview({
                       {activeSample.currency === 'USDC' ? 'Swap + Split' : 'Atomic Split'}
                     </text>
 
-                    {/* Lane 1: 20% OpEx */}
                     <rect
                       x="392"
                       y="12"
@@ -501,7 +488,6 @@ export function LandingOverview({
                       {formatIDR(heroSplit.opex, false)}
                     </text>
 
-                    {/* Lane 2: 79.5% sIDRX */}
                     <rect
                       x="392"
                       y="82"
@@ -525,7 +511,6 @@ export function LandingOverview({
                       {formatIDR(heroSplit.savings, false)}
                     </text>
 
-                    {/* Lane 3: 0.5% PPh */}
                     <rect
                       x="392"
                       y="152"
@@ -551,7 +536,6 @@ export function LandingOverview({
                   </svg>
                 </div>
 
-                {/* Bottom row with 32px WCAG Pause Disc (motion.md §Tech budget) */}
                 <div className="flex items-center justify-between border-t border-[var(--line)] pt-3.5 pr-10">
                   <span className="text-[13px] text-[var(--muted)]">
                     Kurs router aktif: 1 USDC = {formatIDR(exchangeRateIDR, false)}
@@ -575,7 +559,6 @@ export function LandingOverview({
           </div>
         </div>
 
-        {/* Docked Factual Baseline Row (layout-v4.md §3: plain on-chain facts, <= 96px) */}
         <div className="kora-wrap hidden border-t border-[var(--line)] pt-6 sm:block">
           <div className="grid grid-cols-3 gap-6">
             <div>
@@ -600,9 +583,6 @@ export function LandingOverview({
         </div>
       </section>
 
-      {/* =================================================================== */}
-      {/* SCREEN 2: FULL-WIDTH APP-FRAME (sections-library.md §app-frame)     */}
-      {/* =================================================================== */}
       <section id="produk" className="kora-section ground-surface" aria-labelledby="produk-h">
         <div className="kora-wrap">
           <div className="kora-grid items-start">
@@ -631,13 +611,11 @@ export function LandingOverview({
             </div>
           </div>
 
-          {/* One Drawn Window Across .kora-wrap (5fr List Pane | 7fr Open Settlement Pane) */}
           <div
             className="kora-app-frame mt-12"
             role="region"
             aria-label="Pratinjau jendela kasir dan buku besar Kora PayFi"
           >
-            {/* Left Pane: Incoming QRIS & Cross-Currency Settlement Stream */}
             <div className="kora-app-pane p-5 sm:p-6">
               <div className="flex items-center justify-between border-b border-[var(--line)] pb-3.5">
                 <span className="text-[14px] font-medium text-[var(--ink)]">
@@ -682,7 +660,6 @@ export function LandingOverview({
               </div>
             </div>
 
-            {/* Right Pane: Open Settlement Allocation Inspector */}
             <div className="kora-app-pane p-5 sm:p-7">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-4">
                 <div>
@@ -696,7 +673,6 @@ export function LandingOverview({
                 </span>
               </div>
 
-              {/* Stacked Proportional Bar */}
               <div className="mt-6 flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--g-main)]">
                 {openFrameRow.repaidIDR > 0 && (
                   <div style={{ width: '15%' }} className="h-full bg-[#E5A024]" />
@@ -755,9 +731,6 @@ export function LandingOverview({
         </div>
       </section>
 
-      {/* =================================================================== */}
-      {/* SCREEN 3: OPEN-GROUND REVENUE SPLIT & YIELD SIMULATOR               */}
-      {/* =================================================================== */}
       <section id="simulator" className="kora-section" aria-labelledby="simulator-h">
         <div className="kora-wrap">
           <div className="max-w-3xl">
@@ -769,7 +742,6 @@ export function LandingOverview({
             </h2>
           </div>
 
-          {/* Open Slider Row (Directly on --g-main, Zero Card Box) */}
           <div className="mt-12 border-t border-[var(--line)] pt-8">
             <div className="flex flex-wrap items-baseline justify-between gap-4">
               <label htmlFor="daily-omzet-slider" className="text-[16px] font-medium text-[var(--ink)]">
@@ -823,7 +795,6 @@ export function LandingOverview({
             </div>
           </div>
 
-          {/* 4-Column Hairline Ledger Row */}
           <div className="mt-10 grid grid-cols-1 divide-y divide-[var(--line)] border-y border-[var(--line)] sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
             <div className="py-6 sm:pr-6">
               <p className="t-label">Kas operasional cair (20%)</p>
@@ -892,9 +863,6 @@ export function LandingOverview({
         </div>
       </section>
 
-      {/* =================================================================== */}
-      {/* SCREEN 4: FEATURES 2x2 OPEN CARDS (Max 2 Boxes Deep · cards.md)     */}
-      {/* =================================================================== */}
       <section id="keamanan" className="kora-section ground-surface" aria-labelledby="keamanan-h">
         <div id="arsitektur" className="kora-wrap">
           <div className="max-w-3xl">
@@ -906,9 +874,7 @@ export function LandingOverview({
             </h2>
           </div>
 
-          {/* 2x2 Open Cards (.card--open: words on ground, 1 lit UI fragment panel below) */}
           <div className="kora-grid mt-12 gap-y-12">
-            {/* Feature 1 */}
             <article className="flex flex-col justify-between lg:col-span-6">
               <div>
                 <h3 className="t-card-title">Delegasikan EOA tanpa pindah alamat dompet</h3>
@@ -941,7 +907,6 @@ export function LandingOverview({
               </div>
             </article>
 
-            {/* Feature 2 */}
             <article className="flex flex-col justify-between lg:col-span-6">
               <div>
                 <h3 className="t-card-title">Terima pembayaran USDC turis menjadi IDRX</h3>
@@ -971,7 +936,6 @@ export function LandingOverview({
               </div>
             </article>
 
-            {/* Feature 3 */}
             <article className="flex flex-col justify-between lg:col-span-6">
               <div>
                 <h3 className="t-card-title">Sapu kelebihan kas ke tabungan berbunga</h3>
@@ -998,7 +962,6 @@ export function LandingOverview({
               </div>
             </article>
 
-            {/* Feature 4 */}
             <article className="flex flex-col justify-between lg:col-span-6">
               <div>
                 <h3 className="t-card-title">Cairkan modal kerja dari histori omzet QRIS</h3>
@@ -1029,9 +992,6 @@ export function LandingOverview({
         </div>
       </section>
 
-      {/* =================================================================== */}
-      {/* SCREEN 5: CALM BACK-THIRD CONTRACT REGISTRY (.kora-rows on Ground)  */}
-      {/* =================================================================== */}
       <section id="kontrak" className="kora-section" aria-labelledby="kontrak-h">
         <div className="kora-wrap">
           <div className="max-w-3xl">
@@ -1098,11 +1058,7 @@ export function LandingOverview({
         </div>
       </section>
 
-      {/* =================================================================== */}
-      {/* SCREEN 6: CLOSING CTA + DIRECTORY FOOTER (footer.closing)           */}
-      {/* =================================================================== */}
       <footer className="kora-section ground-inverse justify-between border-t border-[var(--line)]">
-        {/* Row 1: close-type (h2 + factual line + full-width .kora-btn--xl) */}
         <div className="kora-wrap">
           <h2 className="t-h2 max-w-2xl">
             Siapkan kasir QRIS on-chain toko Anda dalam satu klik.
@@ -1135,7 +1091,6 @@ export function LandingOverview({
           </div>
         </div>
 
-        {/* Row 2: Directory Columns + Factual Legal Row (system.md §Footer) */}
         <div className="kora-wrap mt-20 border-t border-[var(--line)] pt-12">
           <div className="kora-grid gap-y-8">
             <div className="lg:col-span-5">

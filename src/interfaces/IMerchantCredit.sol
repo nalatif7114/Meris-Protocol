@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-/**
- * @title IMerchantCredit
- * @notice Antarmuka bersama antara `MerchantAccount7702` dan `MerchantCreditLine`.
- */
+/// @notice Shared credit scoring interface between `MerchantAccount7702` and `MerchantCreditLine`.
 interface IMerchantCreditScoring {
     struct CreditProfile {
         uint256 totalVolumeIDR;
@@ -16,9 +13,11 @@ interface IMerchantCreditScoring {
         bool eligible;
     }
 
+    /// @notice Computes the on-chain cash-flow credit profile for `merchant`.
     function getCreditProfile(address merchant) external view returns (CreditProfile memory profile);
 }
 
+/// @notice Working-capital credit line interface invoked during settlement auto-repayment.
 interface IMerchantCreditLine {
     function activeDebtIDR(address merchant) external view returns (uint256);
 
